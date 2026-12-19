@@ -326,7 +326,7 @@ export function buildTab(clusters, open, width) {
     const notes = c.notes.filter(n => n.s >= 0);
     if (!notes.length) return;
     const cells = new Array(6).fill('');
-    for (const n of notes) cells[n.s] = String(n.f) + (n.bend ? 'b' : '');
+    for (const n of notes) cells[n.s] = (n.tech === 'h' || n.tech === 'p' || n.tech === '/' || n.tech === '\\' ? n.tech : '') + String(n.f) + (n.bend ? 'b' + (n.f + n.bend * 2) : '') + (n.vib ? '~' : '');
     const w = Math.max(...cells.map(x => x.length));
     let gap = prevT == null ? 2 : Math.max(1, Math.min(8, Math.round((c.t - prevT) / 0.125)));
     const bar = prevT != null && c.t - prevT > 1.6;
@@ -436,4 +436,43 @@ export function segmentParts(clusters, chords) {
     const names = type === 'chord' ? [...new Set(chords.filter(c => c.end > s.t && c.t < s.end).map(c => c.name))] : [];
     return { type, label, t: s.t, end: s.end + 0.2, n: s.items.length, names };
   });
+}
+
+// ---------- Spieltechniken: Hammer-on, Pull-off, Slide ----------
+// Zwei Einzeltöne direkt hintereinander (gebunden) auf derselben Saite: kleiner Abstand = Hammer-on/Pull-off, großer = Slide.
+export function annotateTechniques(clusters) {
+  let prev = null;
+  for (const c of clusters) {
+    const ns = c.notes.filter(n => n.s >= 0);
+    ns.forEach(n => { n.tech = ''; n.from = null; });
+    if (ns.length !== 1) { prev = null; continue; }
+    const n = ns[0];
+    if (prev && prev.s === n.s && prev.f !== n.f && n.f > 0 && prev.f > 0 && n.t - (prev.t + prev.d) < 0.04 && n.t - prev.t < 0.45) {
+      const d = n.f - prev.f;
+      n.tech = Math.abs(d) <= 3 ? (d > 0 ? 'h' : 'p') : (d > 0 ? '/' : '\\');
+      n.from = prev.f;
+    }
+    prev = n;
+  }
+  return clusters;
+}
+
+// ---------- Anschlag: welche Saiten, welche Richtung ----------
+// Richtung wird aus der Reihenfolge der Einsätze geschätzt (tiefe Saite zuerst = Abschlag).
+export function strumInfo(c) {
+  const ns = c.notes.filter(n => n.s >= 0);
+  if (ns.length < 3) return null;
+  const ss = ns.map(n => n.s).sort((a, b) => a - b);
+  const mean = ns.reduce((a, n) => a + n.s, 0) / ns.length, mt = ns.reduce((a, n) => a + n.t, 0) / ns.length;
+  let cov = 0, vs = 0; ns.forEach(n => { cov += (n.s - mean) * (n.t - mt); vs += (n.s - mean) ** 2; });
+  const slope = vs ? cov / vs : 0; // Sekunden pro Saite
+  const spread = Math.max(...ns.map(n => n.t)) - Math.min(...ns.map(n => n.t));
+  const dir = spread < 0.012 || Math.abs(slope) < 0.002 ? 'down?' : slope > 0 ? 'down' : 'up';
+  return { lo: ss[0], hi: ss[ss.length - 1], strings: ss, dir };
+}
+// Saiten, die in einem Zeitraum tatsächlich angeschlagen wurden
+export function stringsIn(clusters, t0, t1) {
+  const set = new Set();
+  for (const c of clusters) if (c.t >= t0 - 0.02 && c.t < t1) c.notes.forEach(n => n.s >= 0 && set.add(n.s));
+  return [...set].sort((a, b) => a - b);
 }

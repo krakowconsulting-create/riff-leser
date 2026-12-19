@@ -154,6 +154,19 @@ async function isolateGuitar(buf, from, to) {
 }
 if (canIsolate) { $('isoWrap').hidden = false; $('guitarWrap').hidden = false; }
 
+// Tonhöhenkurve (in 1/3-Halbtönen) -> Bending-Stärke (0, ½, 1, 1½) und Vibrato
+function techFromBends(pb) {
+  if (!pb || pb.length < 4) return { bend: 0, vib: 0 };
+  const mx = Math.max(...pb.slice(Math.floor(pb.length * 0.15)));
+  const semis = mx / 3;
+  const bend = semis >= 0.4 ? Math.min(2, Math.round(semis * 2) / 2) : 0;
+  const mean = pb.reduce((a, b) => a + b, 0) / pb.length;
+  let cross = 0, amp = 0;
+  for (let i = 1; i < pb.length; i++) { if ((pb[i] - mean) * (pb[i - 1] - mean) < 0) cross++; amp = Math.max(amp, Math.abs(pb[i] - mean)); }
+  const vib = !bend && cross >= 4 && amp >= 0.8 && amp < 3 ? 1 : 0;
+  return { bend, vib };
+}
+
 // ---------- Analyse ----------
 async function analyze() {
   if (!S.decoded) return;
@@ -182,7 +195,7 @@ async function analyze() {
       outputToNotesPoly(frames, onsets, onsetT, frameT, 9, true, 1400, 75)));
     const notes = raw.map(n => ({
       t: +(n.startTimeSeconds + offset).toFixed(3), d: +n.durationSeconds.toFixed(3), p: n.pitchMidi,
-      a: +n.amplitude.toFixed(2), bend: n.pitchBends && Math.max(...n.pitchBends) >= 2 ? 1 : 0,
+      a: +n.amplitude.toFixed(2), ...techFromBends(n.pitchBends),
     })).filter(n => n.d > 0.05);
     S.savedId = null;
     loadResult({ notes, duration: S.decoded.duration, tuning: tunSel.value, title: S.title });
@@ -208,9 +221,11 @@ function loadResult({ notes, duration, tuning, title }) {
   S.notes = notes; S.duration = duration; S.tuning = tuning in M.TUNINGS ? tuning : 'standard'; S.title = title || '';
   tunSel.value = S.tuning;
   const open = M.TUNINGS[S.tuning].open;
-  S.clusters = M.assignFingers(M.assignTab(M.clusterNotes(notes), open));
+  S.clusters = M.annotateTechniques(M.assignFingers(M.assignTab(M.clusterNotes(notes), open)));
   S.clusters.forEach(c => c.notes.forEach(n => { n.bend = n.bend || 0; }));
   S.chords = M.detectChords(notes, duration);
+  S.chords.forEach(ch => { ch.strings = M.stringsIn(S.clusters, ch.t, ch.end); });
+  S.clusters.forEach(c => { c.strum = M.strumInfo(c); });
   $('nowTitle').textContent = S.title;
   $('seek').max = duration; $('seek').value = 0;
   if (typeof L !== 'undefined') { if (L.on) stopLearn(); if (L.trainer) stopTrainer(); }
@@ -234,7 +249,7 @@ function drawFretboard() {
   const open = M.TUNINGS[S.tuning].open, labs = M.stringLabels(open);
   const maxF = Math.max(15, ...S.notes.map(n => n.f || 0));
   FB.frets = Math.min(22, maxF);
-  let s = `<rect x="0" y="0" width="${FB.W}" height="${FB.H}" fill="#3a2519"/>`;
+  let s = `<defs><marker id="arr" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="4" markerHeight="4" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#ffd36b"/></marker><marker id="arrw" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="3.5" markerHeight="3.5" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#fff"/></marker></defs><rect x="0" y="0" width="${FB.W}" height="${FB.H}" fill="#3a2519"/>`;
   s += `<rect x="${FB.nut}" y="${FB.top - 10}" width="${FB.W - FB.nut}" height="${FB.bot - FB.top + 20}" fill="#24160f"/>`;
   for (const f of [3, 5, 7, 9, 15, 17, 19, 21]) if (f <= FB.frets) s += `<circle cx="${(fx(f) + fx(f - 1)) / 2}" cy="${(FB.top + FB.bot) / 2}" r="7" fill="#d9ccb5" opacity=".55"/>`;
   if (FB.frets >= 12) for (const y of [0.3, 0.7]) s += `<circle cx="${(fx(12) + fx(11)) / 2}" cy="${FB.top + (FB.bot - FB.top) * y}" r="7" fill="#d9ccb5" opacity=".55"/>`;
@@ -244,10 +259,10 @@ function drawFretboard() {
     s += `<text x="${(fx(f) + fx(f - 1)) / 2}" y="${FB.H - 3}" fill="#a89580" font-size="12" text-anchor="middle" font-family="Barlow">${f}</text>`;
   }
   for (let i = 0; i < 6; i++) {
-    s += `<line class="str" id="str${i}" x1="${FB.nut - 2}" x2="${FB.W}" y1="${sy(i)}" y2="${sy(i)}" stroke="#d8c39a" stroke-width="${3.2 - i * 0.45}"/>`;
+    s += `<path class="str" id="str${i}" d="M${FB.nut - 2} ${sy(i)} H${FB.W}" fill="none" stroke="#d8c39a" stroke-width="${3.2 - i * 0.45}"/>`;
     s += `<text x="11" y="${sy(i) + 5}" fill="#efe4d0" font-size="14" font-weight="600" text-anchor="middle" font-family="Barlow">${esc(labs[i])}</text>`;
   }
-  s += `<g id="fbGrip" class="grip"></g><g id="fbNext"></g><g id="fbDots"></g>`;
+  s += `<g id="fbGrip" class="grip"></g><g id="fbNext"></g><g id="fbDots"></g><g id="fbTech"></g><g id="fbStrum"></g>`;
   $('fb').innerHTML = s;
 }
 const SCOL = ['#c58bff', '#6fb1ff', '#5fd3b0', '#ffd36b', '#ffa24c', '#ff6a4a'];
@@ -256,10 +271,12 @@ function drawDots(c, next) {
   if (typeof L !== 'undefined' && L.on && L.mode !== 'notes') c = next = null;
   const dots = c ? c.notes.filter(n => n.s >= 0).map(n => {
     const col = SCOL[n.s], x = dotX(n.f), y = sy(n.s);
-    return `<circle class="ring" cx="${x}" cy="${y}" r="13" stroke="${col}"/>` +
+    return `<g class="dw" data-s="${n.s}"><circle class="ring" cx="${x}" cy="${y}" r="13" stroke="${col}"/>` +
       `<g class="dot" style="color:${col}"><circle cx="${x}" cy="${y}" r="14" fill="${col}" stroke="#fff" stroke-width="2"/>` +
-      `<text x="${x}" y="${y + 5}" fill="#1a0f0a" font-size="13" font-weight="700" text-anchor="middle" font-family="Barlow">${esc(M.noteName(n.p))}</text></g>`;
+      `<text x="${x}" y="${y + 5}" fill="#1a0f0a" font-size="13" font-weight="700" text-anchor="middle" font-family="Barlow">${esc(M.noteName(n.p))}</text></g></g>`;
   }).join('') : '';
+  drawTechMarks(c);
+  drawStrum(c);
   const nx = next ? next.notes.filter(n => n.s >= 0).map(n =>
     `<circle cx="${dotX(n.f)}" cy="${sy(n.s)}" r="12" fill="none" stroke="#efe4d0" stroke-width="2" stroke-dasharray="4 3" opacity=".7"/>`).join('') : '';
   $('fbDots').innerHTML = dots; if (!S.chords.length) $('fbNext').innerHTML = nx;
@@ -519,8 +536,89 @@ function update(force) {
 }
 
 
+
+// ---------- Spieltechniken auf dem Griffbrett ----------
+const BEND_TXT = b => ({ 0.5: '½', 1: '1', 1.5: '1½', 2: '2' }[b] || String(b));
+const bendDir = s => (s >= 3 ? 1 : -1); // hohe Saiten Richtung Bass-Saiten drücken, tiefe Richtung Boden ziehen
+function drawTechMarks(c) {
+  const g = $('fbTech'); if (!g) return;
+  if (!c) { g.innerHTML = ''; return; }
+  g.innerHTML = c.notes.filter(n => n.s >= 0).map(n => {
+    const x = dotX(n.f), y = sy(n.s);
+    if (n.bend) {
+      const d = bendDir(n.s), len = 18 + n.bend * 14, y2 = y + d * len;
+      return `<g class="tk bendmark"><path d="M${x + 20} ${y} L${x + 20} ${y2}" stroke="#ffd36b" stroke-width="3" marker-end="url(#arr)"/>` +
+        `<rect x="${x + 28}" y="${y2 - 11}" width="${n.bend === 0.5 ? 26 : 30}" height="20" rx="6" fill="#ffd36b"/>` +
+        `<text x="${x + 28 + (n.bend === 0.5 ? 13 : 15)}" y="${y2 + 4}" fill="#2b1b13" font-size="13" font-weight="700" text-anchor="middle" font-family="Barlow">${BEND_TXT(n.bend)}</text></g>`;
+    }
+    if (n.vib) return `<path class="tk vibmark" d="M${x + 18} ${y - 18} q4 -6 8 0 t8 0 t8 0 t8 0" stroke="#5fd3b0" stroke-width="2.5" fill="none"/>`;
+    if (n.tech === 'h' || n.tech === 'p') return `<g class="tk"><circle cx="${x}" cy="${y - 22}" r="9" fill="#6fb1ff"/><text x="${x}" y="${y - 18}" fill="#10202e" font-size="12" font-weight="700" text-anchor="middle">${n.tech.toUpperCase()}</text></g>`;
+    if (n.tech === '/' || n.tech === '\\') { const x0 = dotX(n.from); return `<path class="tk slidemark" d="M${x0} ${y} L${x} ${y}" stroke="#ff9a7a" stroke-width="5" stroke-linecap="round" opacity=".7"/>`; }
+    return '';
+  }).join('');
+}
+function drawStrum(c) {
+  const g = $('fbStrum'); if (!g) return;
+  const st = c?.strum;
+  for (let s = 0; s < 6; s++) $('str' + s)?.classList.toggle('dim', !!st && (s < st.lo || s > st.hi));
+  if (!st) { g.innerHTML = ''; return; }
+  const yA = sy(st.dir === 'up' ? st.hi : st.lo), yB = sy(st.dir === 'up' ? st.lo : st.hi), x = FB.nut + 14;
+  // Welle: die angeschlagenen Saiten leuchten nacheinander in Anschlagrichtung auf
+  const order = st.strings.slice(); if (st.dir === 'up') order.reverse();
+  order.forEach((s, k) => setTimeout(() => {
+    const el = $('str' + s); if (!el) return;
+    el.classList.add('glow'); setTimeout(() => el.classList.remove('glow'), 380);
+  }, k * 45));
+  g.innerHTML = `<g class="strum"><line x1="${x}" x2="${x}" y1="${yA}" y2="${yB}" stroke="#fff" stroke-width="4" stroke-linecap="round" marker-end="url(#arrw)" class="sw"/></g>`;
+}
+// Bendings und Vibrato pro Bild: Saite biegt sich, Punkt wandert mit
+let bentStrings = new Set();
+function bendFrame(t) {
+  const c = S.clusters[curCluster], want = new Map();
+  if (c && playing || (c && L.on)) for (const n of c.notes) {
+    if (n.s < 0 || !(n.bend || n.vib)) continue;
+    const prog = L.on && !playing ? (0.5 + 0.5 * Math.sin(performance.now() / 380)) : Math.max(0, Math.min(1, (t - n.t) / Math.max(0.15, n.d * 0.35)));
+    if (!L.on && t > n.t + n.d + 0.15) continue;
+    const ease = 1 - (1 - prog) ** 3;
+    let dy = n.bend ? bendDir(n.s) * n.bend * 16 * ease : 0;
+    if (n.vib) dy += Math.sin(performance.now() / 1000 * 2 * Math.PI * 6) * 4;
+    want.set(n.s, { dy, x: dotX(n.f) });
+  }
+  for (let s = 0; s < 6; s++) {
+    const w = want.get(s), el = $('str' + s); if (!el) continue;
+    const y = sy(s);
+    if (w) {
+      const { x, dy } = w, yy = y + dy, k = 70;
+      el.setAttribute('d', `M${FB.nut - 2} ${y} L${Math.max(FB.nut, x - k * 2)} ${y} C${x - k} ${y} ${x - k * 0.4} ${yy} ${x} ${yy} C${x + k * 0.4} ${yy} ${x + k} ${y} ${Math.min(FB.W, x + k * 2)} ${y} L${FB.W} ${y}`);
+      document.querySelectorAll(`#fbDots .dw[data-s="${s}"]`).forEach(d => { d.style.transform = `translate(0px,${dy}px)`; });
+      bentStrings.add(s);
+    } else if (bentStrings.has(s)) {
+      el.setAttribute('d', `M${FB.nut - 2} ${y} H${FB.W}`); bentStrings.delete(s);
+      document.querySelectorAll(`#fbDots .dw[data-s="${s}"]`).forEach(d => { d.style.transform = ''; });
+    }
+  }
+}
+
 // ---------- Griffe: jetzt greifen, als Nächstes, umgreifen ----------
-function shapeOf(ch) { return ch ? M.chordShape(ch.name, ch.root, ch.type, M.TUNINGS[S.tuning].open) : null; }
+function shapeOf(ch) {
+  if (!ch) return null;
+  const base = M.chordShape(ch.name, ch.root, ch.type, M.TUNINGS[S.tuning].open);
+  if (!base || !ch.strings || ch.strings.length < 2) return base;
+  // nur die Saiten anschlagen, die im Song wirklich klingen (zusammenhängender Bereich)
+  const lo = ch.strings[0], hi = ch.strings[ch.strings.length - 1];
+  const frets = base.frets.map((f, s) => (s < lo || s > hi ? -1 : f));
+  if (frets.filter(f => f >= 0).length < 2) return base;
+  return { frets, fingers: M.fingersFor(frets), masked: frets.join() !== base.frets.join() };
+}
+const strNums = arr => arr.map(s => 6 - s);
+function strikeText(sh, dir) {
+  if (!sh) return '';
+  const play = sh.frets.map((f, s) => (f >= 0 ? s : -1)).filter(s => s >= 0);
+  if (!play.length) return '';
+  const hi = 6 - play[0], lo = 6 - play[play.length - 1];
+  const arrow = dir === 'up' ? ' · ↑ Aufschlag' : dir === 'down' ? ' · ↓ Abschlag' : dir === 'down?' ? ' · ↓ Abschlag (geschätzt)' : '';
+  return `Anschlagen: Saite ${hi}–${lo}${play.length === 6 ? ' (alle)' : ''}${arrow}`;
+}
 function drawGrip(shape) {
   const g = $('fbGrip'); if (!g) return;
   // feste Finger-Elemente, die per CSS-Übergang zum neuen Griff gleiten
@@ -576,9 +674,17 @@ function moveHints(a, b) {
   return out;
 }
 let gripKey = '';
+function techText(n) {
+  if (n.bend) return ` · ziehen ${BEND_TXT(n.bend)} Ton (klingt wie Bund ${n.f + n.bend * 2})`;
+  if (n.vib) return ' · Vibrato';
+  if (n.tech === 'h') return ` · Hammer-on von Bund ${n.from}`;
+  if (n.tech === 'p') return ` · Pull-off von Bund ${n.from}`;
+  if (n.tech === '/' || n.tech === '\\') return ` · Slide von Bund ${n.from}`;
+  return '';
+}
 function noteLine(sh, c) {
   if (!sh || !c) return '';
-  return c.notes.filter(n => n.s >= 0).map(n => `${n.f === 0 ? 'leer' : 'Finger ' + n.fi} · ${SNAME(n.s)} · Bund ${n.f}${n.bend ? ' · Bending ↗' : ''}`).join('\n');
+  return c.notes.filter(n => n.s >= 0).map(n => `${n.f === 0 ? 'leer' : 'Finger ' + n.fi} · ${SNAME(n.s)} · Bund ${n.f}${techText(n)}`).join('\n');
 }
 function updateGrips(t, chi) {
   const box = $('grips');
@@ -594,7 +700,7 @@ function updateGrips(t, chi) {
     if (gripKey === 'L' + L.i) return;
     gripKey = 'L' + L.i;
     $('gIn').textContent = ''; $('gCount').style.width = '0%';
-    $('gNowName').textContent = nameA; $('gNowDia').innerHTML = diagram(sa); $('gNowSub').textContent = 'Akkord';
+    $('gNowName').textContent = nameA; $('gNowDia').innerHTML = diagram(sa); $('gNowSub').textContent = strikeText(sa);
     $('gNextName').textContent = nameB; $('gNextDia').innerHTML = sb ? diagram(sb) : ''; $('gNextSub').textContent = '';
     for (const el of document.querySelectorAll('.gcard')) { el.classList.remove('swap'); void el.offsetWidth; el.classList.add('swap'); }
     const hints = moveHints(sa, sb);
@@ -626,8 +732,8 @@ function updateGrips(t, chi) {
   $('gNowDia').innerHTML = sa ? diagram(sa) : '';
   $('gNextName').textContent = nameB;
   $('gNextDia').innerHTML = sb ? diagram(sb) : '';
-  $('gNowSub').textContent = chordMode ? 'Akkord' : noteLine(sa, cur);
-  $('gNextSub').textContent = chordMode ? (nxt ? 'Akkord' : '') : noteLine(sb, nxt);
+  $('gNowSub').textContent = chordMode ? strikeText(sa, ccur?.strum?.dir) : noteLine(sa, cur);
+  $('gNextSub').textContent = chordMode ? (nxt ? strikeText(sb) : '') : noteLine(sb, nxt);
   if (chordMode || !playing) for (const el of document.querySelectorAll('.gcard')) { el.classList.remove('swap'); void el.offsetWidth; el.classList.add('swap'); }
   const hints = moveHints(sa, sb);
   $('gMove').innerHTML = hints.length ? hints.map(h => `<li class="${h.c}">${esc(h.t)}</li>`).join('') : '<li>Kein Wechsel</li>';
@@ -679,7 +785,20 @@ function drawHW(t) {
     hctx.fillStyle = SCOL[n.s]; rr(x, y, w, h, Math.min(8, h / 2)); hctx.fill();
     hctx.shadowBlur = 0;
     hctx.fillStyle = '#1a0f0a'; hctx.font = `700 ${Math.round(h * (w < 28 ? 0.5 : 0.62))}px Barlow, sans-serif`;
-    hctx.fillText(String(n.f) + (n.bend ? '↗' : ''), x + Math.min(w, 34) / 2 + (n.bend ? 2 : 0), y + h / 2 + 1);
+    const lab = (n.tech === 'h' || n.tech === 'p' ? n.tech : n.tech ? n.tech : '') + n.f + (n.bend ? '↗' + BEND_TXT(n.bend) : '') + (n.vib ? '~' : '');
+    hctx.fillText(lab, x + Math.min(w, 22 + lab.length * 5) / 2, y + h / 2 + 1);
+    if (n.vib && w > 40) { hctx.strokeStyle = 'rgba(26,15,10,.6)'; hctx.lineWidth = 1.5; hctx.beginPath(); for (let k = 0; k < w - 30; k += 2) hctx.lineTo(x + 26 + k, y + h / 2 + Math.sin(k / 3) * 3); hctx.stroke(); }
+    if (n.bend && w > 30) { hctx.strokeStyle = 'rgba(26,15,10,.55)'; hctx.lineWidth = 2; hctx.beginPath(); hctx.moveTo(x + 6, y + h - 3); hctx.quadraticCurveTo(x + w * 0.4, y + h - 3, x + w - 6, y + 3); hctx.stroke(); }
+  }
+  hctx.globalAlpha = 1;
+  // Anschlag: Klammer über die angeschlagenen Saiten mit Richtung
+  for (const c of S.clusters) {
+    if (!c.strum || c.t < t0 || c.t > t1) continue;
+    const x = hit + (c.t - t) * pps - 9, yTop = 10 + (5 - c.strum.hi) * lane + 3, yBot = 10 + (5 - c.strum.lo) * lane + lane - 3;
+    hctx.globalAlpha = x < hit - 12 ? 0.3 : 1;
+    hctx.strokeStyle = '#efe4d0'; hctx.lineWidth = 2.5; hctx.beginPath(); hctx.moveTo(x, yTop); hctx.lineTo(x, yBot); hctx.stroke();
+    const up = c.strum.dir === 'up', ya = up ? yTop : yBot, s2 = up ? 6 : -6;
+    hctx.fillStyle = '#efe4d0'; hctx.beginPath(); hctx.moveTo(x - 5, ya + s2); hctx.lineTo(x + 5, ya + s2); hctx.lineTo(x, ya); hctx.fill();
   }
   hctx.globalAlpha = 1; hctx.textAlign = 'start'; hctx.textBaseline = 'alphabetic';
   // Spiellinie
@@ -710,6 +829,7 @@ function vibrate(t) {
 function loop() {
   if (playing) { schedule(); update(false); }
   if (playing || hwDirty || drag) { const t = now(); drawHW(t); vibrate(t); hwDirty = false; }
+  if (playing || L.on || bentStrings.size) bendFrame(now());
   requestAnimationFrame(loop);
 }
 requestAnimationFrame(loop);
@@ -824,7 +944,7 @@ function showStep() {
   $('lPos').textContent = L.mode === 'drill' ? `${c.label} greifen · ${L.i + 1} von ${L.list.length}` : L.mode === 'grips' ? `Griff ${L.i + 1} von ${L.list.length}: ${c.label}` : `Ton ${L.i + 1} von ${L.list.length}`;
   $('lProg').style.width = (L.i / L.list.length * 100) + '%';
   const ns = c.notes.filter(n => n.s >= 0);
-  const how = ns.length === 1 ? `${ns[0].f === 0 ? 'Leere' : 'Finger ' + ns[0].fi + ' auf'} ${6 - ns[0].s}. Saite${ns[0].f ? ', Bund ' + ns[0].f : ''}${ns[0].bend ? ', dann hochziehen (Bending)' : ''}. ` : '';
+  const how = ns.length === 1 ? `${ns[0].f === 0 ? 'Leere' : 'Finger ' + ns[0].fi + ' auf'} ${6 - ns[0].s}. Saite${ns[0].f ? ', Bund ' + ns[0].f : ''}${techText(ns[0]).replace(' · ', ', ')}. ` : '';
   $('lHint').textContent = L.mode === 'drill' ? (L.i ? 'Loslassen, Hand kurz weg, und noch einmal greifen und anschlagen.' : 'Greif den Akkord wie gezeigt und schlag alle markierten Saiten an.')
     : L.mode === 'grips' ? 'Greif den Akkord und schlag an. Die Pfeile zeigen dir, wie du umgreifst.'
     : how + (ns.length > 1 ? `Greif ${ns.length} Töne zusammen und schlag sie an.` : (L.mic ? 'Ich höre zu.' : 'Dann auf Weiter tippen.'));
@@ -903,7 +1023,8 @@ function listen() {
     if (f) {
       const m = 12 * Math.log2(f / 440) + 69, tgt = ns[0].p;
       $('lHeard').textContent = 'Gehört: ' + M.noteName(Math.round(m));
-      ok = [0, 12, -12].some(k => Math.abs(m - tgt - k) < 0.5);
+      const tg = [tgt, tgt + (ns[0].bend || 0) * 2];
+      ok = tg.some(x => [0, 12, -12].some(k => Math.abs(m - x - k) < 0.5));
     }
   } else if (rms > 0.01) {
     const ch = chromaFromSpectrum(sr), tot = ch.reduce((a, b) => a + b, 0) || 1;
@@ -1000,7 +1121,7 @@ drop.addEventListener('dragleave', e => { if (e.target === document.body || !e.r
 drop.addEventListener('drop', e => { e.preventDefault(); $('drop').classList.remove('over'); openFile(e.dataTransfer.files[0]); });
 $('rerun').addEventListener('click', () => {
   if (S.decoded) analyze();
-  else if (S.notes.length) { loadResult({ notes: S.notes.map(n => ({ t: n.t, d: n.d, p: n.p, a: n.a, bend: n.bend })), duration: S.duration, tuning: tunSel.value, title: S.title }); }
+  else if (S.notes.length) { loadResult({ notes: S.notes.map(n => ({ t: n.t, d: n.d, p: n.p, a: n.a, bend: n.bend, vib: n.vib })), duration: S.duration, tuning: tunSel.value, title: S.title }); }
 });
 tunSel.addEventListener('change', () => { $('rerun').disabled = !(S.decoded || S.notes.length); });
 
@@ -1124,8 +1245,8 @@ recBtn.addEventListener('click', () => (recorder ? recorder.stop() : startRec())
 // ---------- Speichern ----------
 const LS = 'riffleser.saved.v1';
 let db = null, uid = null, lib = [];
-const packNotes = ns => ns.map(n => [n.t, n.d, n.p, n.a, n.bend ? 1 : 0].join(',')).join(';');
-const unpackNotes = s => (s ? s.split(';').map(r => { const [t, d, p, a, b] = r.split(',').map(Number); return { t, d, p, a, bend: b }; }) : []);
+const packNotes = ns => ns.map(n => [n.t, n.d, n.p, n.a, n.bend || 0, n.vib || 0].join(',')).join(';');
+const unpackNotes = s => (s ? s.split(';').map(r => { const [t, d, p, a, b, v] = r.split(',').map(Number); return { t, d, p, a, bend: b || 0, vib: v || 0 }; }) : []);
 // lokaler Speicher: IndexedDB (groß genug für ganze Songs), sonst localStorage
 function idb() {
   return new Promise((res, rej) => {

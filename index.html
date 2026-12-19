@@ -83,7 +83,7 @@ section.blk{padding:30px 0 6px}
 .tabtools{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:10px}
 .tabtools .hint{color:var(--mute);font-size:14px}
 pre.tab{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;font:15px/1.35 ui-monospace,"SF Mono",Menlo,Consolas,monospace;max-height:70vh;overflow:auto;margin:0}
-pre.tab .n{cursor:pointer;color:var(--acc2);font-weight:700;border-radius:3px}
+pre.tab .n{white-space:pre;cursor:pointer;color:var(--acc2);font-weight:700;border-radius:3px}
 pre.tab .n.on{background:var(--acc);color:#fff}
 pre.tab .tl{color:var(--mute)}
 .lib{display:grid;gap:10px}
@@ -155,6 +155,21 @@ pre.tab .tl{color:var(--mute)}
 .pchip.riff{border-left:5px solid #6fb1ff}.pchip.solo{border-left:5px solid #ff6a4a}.pchip.chord{border-left:5px solid #5fd3b0}
 .pchip.sel{background:var(--acc);border-color:var(--acc);color:#fff}.pchip.sel small{color:#ffe2da}
 .pchip.cd{flex-direction:row;align-items:center;gap:6px}
+
+.fb .dw{transition:none}
+.fb .tk{animation:dotin .3s ease-out}
+.fb .bendmark{animation:bendin .5s ease-out}
+@keyframes bendin{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.fb .vibmark{animation:wig .25s ease-in-out infinite alternate}
+@keyframes wig{from{transform:translateX(-2px)}to{transform:translateX(2px)}}
+.fb .slidemark{stroke-dasharray:6 6;animation:slide .6s linear infinite}
+@keyframes slide{to{stroke-dashoffset:-12}}
+
+.fb .str.dim{opacity:.25}
+.fb .str{transition:stroke .25s,filter .25s,opacity .3s}
+.fb .str.glow{stroke:#fff;filter:drop-shadow(0 0 6px #ffd36b) drop-shadow(0 0 12px #e0452b)}
+.fb .strum .sw{stroke-dasharray:200;stroke-dashoffset:200;animation:sweep .35s ease-out forwards;filter:drop-shadow(0 0 6px #fff)}
+@keyframes sweep{to{stroke-dashoffset:0}}
 /* ---------- Pfeffer: Bewegung und Licht ---------- */
 .stage{position:relative;overflow:hidden;background:radial-gradient(110% 90% at 85% -20%,#5a3122 0%,#2b1b13 55%,#1d120d 100%)}
 .stage>.wrap{position:relative;z-index:1}
@@ -300,7 +315,7 @@ pre.tab .n.on{box-shadow:0 0 0 3px var(--acc),0 0 16px var(--acc)}
     <h2>Tabulatur: Riffs und Solos</h2>
     <div class="tabtools">
       <button id="copy" disabled>Tab kopieren</button>
-      <span class="hint">Tippe auf eine Zahl, um dorthin zu springen. „b“ heißt Bending.</span>
+      <span class="hint">Tippe auf eine Zahl, um dorthin zu springen. 7b9 = Bending von Bund 7 bis Ton von Bund 9, h = Hammer-on, p = Pull-off, / = Slide, ~ = Vibrato.</span>
     </div>
     <pre class="tab" id="tab">Noch keine Tabulatur.</pre>
   </section>
