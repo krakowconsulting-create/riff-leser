@@ -214,6 +214,8 @@ function loadResult({ notes, duration, tuning, title }) {
   S.chords = M.detectChords(notes, duration);
   $('nowTitle').textContent = S.title;
   $('seek').max = duration; $('seek').value = 0;
+  if (typeof L !== 'undefined') { if (L.on) stopLearn(); if (L.trainer) stopTrainer(); }
+  $('lStart').disabled = $('tStart').disabled = !notes.length;
   $('play').disabled = !notes.length; $('copy').disabled = !notes.length; $('save').disabled = !notes.length;
   if (!$('rname').value && S.title) $('rname').value = S.title;
   drawFretboard(); renderChords(); renderTab();
@@ -463,7 +465,7 @@ function findCluster(t) {
 function update(force) {
   const t = now();
   if (playing && t >= loopEnd() - 0.02) {
-    if ($('loop').checked) seek(loopStart());
+    if ($('loop').checked) { seek(loopStart()); trainerLap(); }
     else if (!hasAudio()) { stopPlayback(); seek(S.duration); }
   }
   $('time').textContent = `${M.fmtTime(t)} / ${M.fmtTime(S.duration)}`;
@@ -600,6 +602,170 @@ $('copy').addEventListener('click', async () => {
   catch { $('copy').textContent = 'Kopieren nicht möglich'; }
   setTimeout(() => { $('copy').textContent = 'Tab kopieren'; }, 1800);
 });
+
+
+// ---------- Lernen ----------
+const L = { on: false, list: [], i: 0, mic: null, an: null, buf: null, fbuf: null, stable: 0, raf: 0, mute: 0, t0: 0, hits: 0, trainer: false, round: 0 };
+const canMic = !!(navigator.mediaDevices?.getUserMedia) && !window.claude;
+function learnRange() {
+  const a = loopStart(), b = loopEnd();
+  return S.clusters.filter(c => c.t >= a - 0.01 && c.t < b && c.notes.some(n => n.s >= 0));
+}
+async function startLearn() {
+  if (L.trainer) stopTrainer();
+  stopPlayback();
+  L.list = learnRange();
+  if (!L.list.length) return;
+  L.on = true; L.i = 0; L.hits = 0; L.t0 = Date.now();
+  $('lpanel').hidden = false; $('lpanel').classList.remove('done');
+  // Panel direkt unter das Griffbrett, damit beides zusammen sichtbar ist
+  document.querySelector('.fbwrap').after($('lpanel'));
+  document.querySelector('.now').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  $('lStart').textContent = 'Von vorn';
+  showStep();
+  if (canMic && !L.mic) {
+    try {
+      const c = ctx(); if (c.state === 'suspended') await c.resume();
+      const st = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+      L.mic = st; L.an = c.createAnalyser(); L.an.fftSize = 4096;
+      c.createMediaStreamSource(st).connect(L.an);
+      L.buf = new Float32Array(L.an.fftSize); L.fbuf = new Float32Array(L.an.frequencyBinCount);
+    } catch { L.mic = null; }
+  }
+  showStep();
+  if (L.mic && !L.raf) listen();
+}
+function stopLearn() {
+  L.on = false; $('lpanel').hidden = true; $('learn').appendChild($('lpanel')); $('lStart').textContent = 'Schritt für Schritt üben';
+  cancelAnimationFrame(L.raf); L.raf = 0;
+  if (L.mic) { L.mic.getTracks().forEach(t => t.stop()); L.mic = null; }
+}
+function showStep() {
+  const c = L.list[L.i];
+  if (!c) return;
+  seek(c.t + 0.001);
+  $('lPos').textContent = `Ton ${L.i + 1} von ${L.list.length}`;
+  $('lProg').style.width = (L.i / L.list.length * 100) + '%';
+  const ns = c.notes.filter(n => n.s >= 0);
+  $('lHint').textContent = ns.length > 1 ? `Greif ${ns.length} Töne zusammen und schlag sie an.` : (L.mic ? 'Spiel den markierten Ton. Ich höre zu.' : 'Spiel den markierten Ton und tippe dann auf Weiter.');
+  L.stable = 0;
+}
+function step(d) {
+  L.i = Math.max(0, Math.min(L.list.length - 1, L.i + d)); showStep();
+}
+function hit() {
+  L.hits++;
+  const p = $('lpanel'); p.classList.remove('hit'); void p.offsetWidth; p.classList.add('hit');
+  const fb = $('fb'); fb.classList.remove('hitflash'); void fb.offsetWidth; fb.classList.add('hitflash');
+  if (L.i >= L.list.length - 1) {
+    const secs = Math.round((Date.now() - L.t0) / 1000);
+    $('lPos').textContent = 'Geschafft!';
+    $('lHint').textContent = `${L.list.length} Töne in ${M.fmtTime(secs)}. Jetzt mit dem Tempo-Trainer im Zusammenhang üben?`;
+    $('lProg').style.width = '100%';
+    p.classList.add('done');
+    return;
+  }
+  step(1);
+}
+function playRef() {
+  const c = L.list[L.i]; if (!c) return;
+  const ac = ctx(); if (ac.state === 'suspended') ac.resume();
+  const r = rate; rate = 1;
+  c.notes.forEach((n, k) => pluck({ ...n, d: Math.max(0.5, Math.min(1.2, n.d)) }, ac.currentTime + 0.02 + k * 0.012));
+  rate = r;
+  L.mute = performance.now() + 1300; // eigenen Klang nicht als Treffer werten
+}
+// Tonhöhe per Autokorrelation (für Einzeltöne)
+function detectPitch(b, sr) {
+  let rms = 0; for (let i = 0; i < b.length; i++) rms += b[i] * b[i];
+  rms = Math.sqrt(rms / b.length);
+  if (rms < 0.008) return { rms, f: 0 };
+  const n = 2048, minL = Math.floor(sr / 1300), maxL = Math.floor(sr / 70);
+  let best = 0, bestL = 0;
+  const c = new Float32Array(maxL + 2);
+  for (let l = minL; l <= maxL + 1; l++) {
+    let s = 0, e1 = 0, e2 = 0;
+    for (let i = 0; i < n; i++) { const a = b[i], d = b[i + l]; s += a * d; e1 += a * a; e2 += d * d; }
+    c[l] = s / Math.sqrt(e1 * e2 + 1e-9);
+  }
+  for (let l = minL + 1; l <= maxL; l++) if (c[l] > c[l - 1] && c[l] >= c[l + 1] && c[l] > best) { best = c[l]; bestL = l; }
+  // erstes Maximum nahe am besten nehmen (vermeidet Oktave zu tief)
+  for (let l = minL + 1; l <= maxL; l++) if (c[l] > c[l - 1] && c[l] >= c[l + 1] && c[l] > best * 0.9) { bestL = l; break; }
+  if (best < 0.6 || !bestL) return { rms, f: 0 };
+  const y0 = c[bestL - 1], y1 = c[bestL], y2 = c[bestL + 1];
+  const sh = (y0 - y2) / (2 * (y0 - 2 * y1 + y2) || 1);
+  return { rms, f: sr / (bestL + sh) };
+}
+function chromaFromSpectrum(sr) {
+  L.an.getFloatFrequencyData(L.fbuf);
+  const binHz = sr / L.an.fftSize, ch = new Float32Array(12);
+  for (let m = 40; m <= 88; m++) {
+    const k = Math.round(M.midiToHz(m) / binHz);
+    let v = -200; for (let j = k - 1; j <= k + 1; j++) v = Math.max(v, L.fbuf[j] ?? -200);
+    ch[m % 12] += 10 ** (v / 20);
+  }
+  return ch;
+}
+function listen() {
+  L.raf = requestAnimationFrame(listen);
+  if (!L.on || !L.an || (L.tick = (L.tick || 0) + 1) % 2) return;
+  const sr = ctx().sampleRate;
+  L.an.getFloatTimeDomainData(L.buf);
+  const { rms, f } = detectPitch(L.buf, sr);
+  $('lLevel').style.width = Math.min(100, rms * 900) + '%';
+  if (performance.now() < L.mute || $('lpanel').classList.contains('done')) return;
+  const c = L.list[L.i]; if (!c) return;
+  const ns = c.notes.filter(n => n.s >= 0);
+  let ok = false;
+  if (ns.length === 1) {
+    if (f) {
+      const m = 12 * Math.log2(f / 440) + 69, tgt = ns[0].p;
+      $('lHeard').textContent = 'Gehört: ' + M.noteName(Math.round(m));
+      ok = [0, 12, -12].some(k => Math.abs(m - tgt - k) < 0.5);
+    }
+  } else if (rms > 0.01) {
+    const ch = chromaFromSpectrum(sr), tot = ch.reduce((a, b) => a + b, 0) || 1;
+    const pcs = [...new Set(ns.map(n => n.p % 12))];
+    const present = pcs.filter(pc => ch[pc] / tot > 0.1).length;
+    $('lHeard').textContent = `Gehört: ${present} von ${pcs.length} Tönen`;
+    ok = present >= Math.ceil(pcs.length * 0.75);
+  }
+  L.stable = ok ? L.stable + 1 : 0;
+  if (L.stable >= 4) { L.stable = 0; L.mute = performance.now() + 350; hit(); }
+}
+// Tempo-Trainer: Abschnitt in Schleife, jede Runde 10 % schneller
+function startTrainer() {
+  if (L.on) stopLearn();
+  L.trainer = true; L.round = 1;
+  $('loop').checked = true;
+  setRate(0.6);
+  $('tStart').textContent = 'Trainer stoppen';
+  $('lSub').textContent = 'Runde 1 · Tempo 60 %';
+  seek(loopStart()); play();
+}
+function stopTrainer() {
+  L.trainer = false; $('tStart').textContent = 'Tempo-Trainer';
+  $('lSub').textContent = 'Übt den gewählten Abschnitt oder den ganzen Song.';
+  stopPlayback();
+}
+function trainerLap() {
+  if (!L.trainer) return;
+  L.round++;
+  const nr = Math.min(1, Math.round((rate + 0.1) * 10) / 10);
+  setRate(nr);
+  $('lSub').textContent = nr >= 1 ? `Runde ${L.round} · Originaltempo erreicht` : `Runde ${L.round} · Tempo ${Math.round(nr * 100)} %`;
+}
+function setRate(r) {
+  const t = now(); rate = r; $('speed').value = String(r);
+  if (hasAudio()) audio.playbackRate = r; else { posStart = t; clockStart = actx ? actx.currentTime : 0; }
+  resetPtr(t);
+}
+$('lStart').addEventListener('click', startLearn);
+$('lStop').addEventListener('click', stopLearn);
+$('lPrev').addEventListener('click', () => step(-1));
+$('lNext').addEventListener('click', () => (L.i >= L.list.length - 1 ? hit() : step(1)));
+$('lPlay').addEventListener('click', playRef);
+$('tStart').addEventListener('click', () => (L.trainer ? stopTrainer() : startTrainer()));
 
 // ---------- Datei laden ----------
 async function openFile(file) {

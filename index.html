@@ -96,6 +96,26 @@ pre.tab .tl{color:var(--mute)}
 .notes-box{color:var(--mute);font-size:15px;max-width:75ch;padding-bottom:40px}
 .empty{color:var(--mute);padding:10px 0}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto!important}}
+
+.learn{margin-top:18px;border-top:1px solid #4a3326;padding-top:14px}
+.lhead{display:flex;flex-wrap:wrap;gap:10px 12px;align-items:center}
+.lhead b{font:700 24px "Barlow Condensed",sans-serif;margin-right:6px}
+.lsub{color:#b9a892;font-size:14px}
+.lpanel{margin-top:12px;background:#21150f;border:1px solid #4a3326;border-radius:14px;padding:14px}
+.lstat{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center}
+.lbig{font:700 26px "Barlow Condensed",sans-serif;color:#fff}
+#lHint{color:#e2d5c0}
+#lHeard{color:#b9a892;font-variant-numeric:tabular-nums}
+.lmeter{width:90px;height:8px;border-radius:4px;background:#3b281d;overflow:hidden}
+.lmeter i{display:block;height:100%;width:0;background:#5fd3b0;transition:width .08s}
+.lprog{height:6px;border-radius:3px;background:#3b281d;margin:12px 0;overflow:hidden}
+.lprog i{display:block;height:100%;width:0;background:linear-gradient(90deg,#5fd3b0,#ffd36b);transition:width .3s}
+.lbtns{display:flex;flex-wrap:wrap;gap:10px}
+.lpanel.hit{animation:hit .6s ease-out}
+@keyframes hit{0%{box-shadow:0 0 0 0 rgba(95,211,176,.8);border-color:#5fd3b0}100%{box-shadow:0 0 0 18px rgba(95,211,176,0)}}
+.fb.hitflash{animation:fbhit .5s ease-out}
+@keyframes fbhit{0%{filter:brightness(1.6) saturate(1.4)}100%{filter:none}}
+.lpanel.done .lbig{color:#5fd3b0}
 /* ---------- Pfeffer: Bewegung und Licht ---------- */
 .stage{position:relative;overflow:hidden;background:radial-gradient(110% 90% at 85% -20%,#5a3122 0%,#2b1b13 55%,#1d120d 100%)}
 .stage>.wrap{position:relative;z-index:1}
@@ -184,14 +204,38 @@ pre.tab .n.on{box-shadow:0 0 0 3px var(--acc),0 0 16px var(--acc)}
       <button class="pri" id="play" disabled aria-label="Abspielen">▶ Abspielen</button>
       <span class="time" id="time">0:00 / 0:00</span>
       <input type="range" id="seek" min="0" max="1" step="0.01" value="0" aria-label="Position">
-      <label>Tempo <select id="speed"><option value="1">100 %</option><option value="0.85">85 %</option><option value="0.75">75 %</option><option value="0.6">60 %</option><option value="0.5">50 %</option></select></label>
+      <label>Tempo <select id="speed"><option value="1">100 %</option><option value="0.9">90 %</option><option value="0.8">80 %</option><option value="0.7">70 %</option><option value="0.6">60 %</option><option value="0.5">50 %</option></select></label>
       <label><input type="checkbox" id="loop"> Abschnitt wiederholen</label>
       <label><input type="checkbox" id="synth"> Erkannte Töne hören</label>
       <label id="origWrap"><input type="checkbox" id="orig" checked> Original hören</label>
       <label id="guitarWrap" hidden><input type="checkbox" id="guitarOnly" disabled> Nur die Gitarre hören</label>
     </div>
+    <div class="learn" id="learn">
+      <div class="lhead">
+        <b>Lernen</b>
+        <button id="lStart" disabled>Schritt für Schritt üben</button>
+        <button id="tStart" disabled>Tempo-Trainer</button>
+        <span class="lsub" id="lSub">Übt den gewählten Abschnitt oder den ganzen Song.</span>
+      </div>
+      <div class="lpanel" id="lpanel" hidden>
+        <div class="lstat">
+          <span class="lbig" id="lPos">Ton 1 von 1</span>
+          <span id="lHint">Spiel den markierten Ton.</span>
+          <span class="lmeter" aria-hidden="true"><i id="lLevel"></i></span>
+          <span id="lHeard"></span>
+        </div>
+        <div class="lprog"><i id="lProg"></i></div>
+        <div class="lbtns">
+          <button id="lPrev">◀ Zurück</button>
+          <button id="lPlay">♪ Vorspielen</button>
+          <button class="pri" id="lNext">Weiter ▶</button>
+          <button id="lStop">Beenden</button>
+        </div>
+      </div>
+    </div>
   </div>
 </div>
+
 
 <main class="wrap">
   <section class="blk reveal">
