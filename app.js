@@ -225,7 +225,7 @@ function loadResult({ notes, duration, tuning, title }) {
   S.clusters.forEach(c => c.notes.forEach(n => { n.bend = n.bend || 0; }));
   S.chords = M.detectChords(notes, duration);
   S.chords.forEach(ch => { ch.strings = M.stringsIn(S.clusters, ch.t, ch.end); });
-  S.clusters.forEach(c => { c.strum = M.strumInfo(c); });
+  S.clusters.forEach(c => { c.strum = M.strumInfo(c); c.notes.forEach(n => { if (n.f === 0) n.bend = 0; }); });
   $('nowTitle').textContent = S.title;
   $('seek').max = duration; $('seek').value = 0;
   if (typeof L !== 'undefined') { if (L.on) stopLearn(); if (L.trainer) stopTrainer(); }
@@ -739,6 +739,73 @@ function updateGrips(t, chi) {
   $('gMove').innerHTML = hints.length ? hints.map(h => `<li class="${h.c}">${esc(h.t)}</li>`).join('') : '<li>Kein Wechsel</li>';
   drawGrip(sa);
 }
+
+// ---------- Tipps & Tricks als Gedankenblase ----------
+const TIPS = {
+  bend: n => `Bending: Zieh mit 2 oder 3 Fingern zusammen, nicht nur mit einem. Der Ton soll so hoch klingen wie Bund ${n.f + n.bend * 2}.`,
+  vib: () => 'Vibrato kommt aus dem Handgelenk, nicht aus dem Finger. Schön gleichmäßig wie eine Welle.',
+  h: n => `Hammer-on: Lass den Finger kräftig und senkrecht auf Bund ${n.f} fallen. Nicht neu anschlagen.`,
+  p: n => `Pull-off: Zupf den Finger leicht zur Seite weg. Der Finger auf Bund ${n.f} liegt schon bereit.`,
+  slide: n => `Slide: Druck halten, während du von Bund ${n.from} nach ${n.f} gleitest, sonst bricht der Ton ab.`,
+  barre: () => 'Barré: Leg den Zeigefinger leicht auf die Knochenkante und den Daumen mittig hinter den Hals. Ziehen statt drücken.',
+  anchor: (k, sname) => `Finger ${k} bleibt liegen. Nimm ihn beim Wechsel als Anker, dann sitzt der neue Griff schneller.`,
+  strings: (a, b) => `Nur Saite ${a} bis ${b} anschlagen. Die übrigen Saiten mit Handballen oder Daumen leicht abdämpfen.`,
+  power: () => 'Powerchord: Nur 2 bis 3 Saiten. Leg den Zeigefinger locker über die anderen Saiten, dann klingen sie nicht mit.',
+  high: () => 'Hohe Lage: Daumen etwas tiefer hinter den Hals, dann reichen die Finger weiter.',
+  shift: p => `Lagenwechsel zu Bund ${p}: Schau schon vorher auf das Ziel, nicht auf die Finger.`,
+  trainer: () => 'Erst sauber, dann schnell. Wenn es bei einem Tempo hakt, lieber noch eine Runde langsamer.',
+  learn: () => 'Greif erst, schau, ob alle Töne klingen, und spiel dann. Langsam ist hier schneller.',
+  idle: () => 'Tipp: Wähl unten bei „Lernen“ ein Riff, Solo oder einen Akkord aus und übe nur diesen Teil.',
+};
+let tipKey = '', tipShown = 0, tipClosedKey = '', tipLastCheck = 0;
+function tipFor(t) {
+  if (L.trainer) return ['trainer', TIPS.trainer()];
+  let ci = findCluster(t); const c = S.clusters[ci];
+  if (c && t - c.end < 0.6) {
+    const ns = c.notes.filter(n => n.s >= 0);
+    const n = ns.find(x => x.bend) || ns.find(x => x.vib) || ns.find(x => x.tech);
+    if (n?.bend) return ['bend' + ci, TIPS.bend(n)];
+    if (n?.vib) return ['vib', TIPS.vib()];
+    if (n?.tech === 'h' || n?.tech === 'p') return [n.tech, TIPS[n.tech](n)];
+    if (n?.tech) return ['slide', TIPS.slide(n)];
+    const prev = S.clusters[ci - 1];
+    if (prev && c.pos != null && prev.pos != null && Math.abs(c.pos - prev.pos) >= 4) return ['shift' + c.pos, TIPS.shift(c.pos)];
+    if (c.pos >= 9 && ns.length < 3) return ['high', TIPS.high()];
+  }
+  const chi = S.chords.findIndex(x => t >= x.t && t < x.end), ch = S.chords[chi];
+  if (ch && c && c.notes.filter(n => n.s >= 0).length >= 3) {
+    const sa = shapeOf(ch), sb = shapeOf(S.chords[chi + 1]);
+    if (ch.type === '5') return ['power', TIPS.power()];
+    if (sa && sa.fingers.filter(f => f === 1).length > 1) return ['barre', TIPS.barre()];
+    if (sa && sb) { const st = moveHints(sa, sb).find(h => h.c === 'stay'); if (st) return ['anchor' + chi, TIPS.anchor(st.t.match(/Finger (\d)/)[1])]; }
+    if (sa) { const play = sa.frets.map((f, s) => (f >= 0 ? s : -1)).filter(s => s >= 0); if (play.length && play.length < 6) return ['str' + chi, TIPS.strings(6 - play[0], 6 - play[play.length - 1])]; }
+  }
+  if (L.on) return ['learn', TIPS.learn()];
+  return null;
+}
+function showTip(key, text) {
+  const el = $('tip');
+  tipKey = key; tipShown = performance.now();
+  $('tipText').textContent = text;
+  el.hidden = false; el.classList.remove('out'); el.style.animation = 'none'; void el.offsetWidth; el.style.animation = '';
+}
+function hideTip() { const el = $('tip'); if (el.hidden) return; el.classList.add('out'); setTimeout(() => { if (el.classList.contains('out')) el.hidden = true; }, 300); tipKey = ''; }
+function tipTick(t) {
+  const nowMs = performance.now();
+  if (nowMs - tipLastCheck < 300) return; tipLastCheck = nowMs;
+  if (!$('tips').checked || !S.notes.length) { hideTip(); return; }
+  const r = tipFor(t);
+  if (!r) { if (tipKey && nowMs - tipShown > 5000) hideTip(); return; }
+  const [key, text] = r, base = key.replace(/\d+$/, '');
+  if (key === tipKey || key === tipClosedKey) return;
+  if (tipKey && nowMs - tipShown < 3500) return; // jede Blase mindestens 3,5 s stehen lassen
+  if (base === tipKey.replace(/\d+$/, '') && nowMs - tipShown < 12000) return; // gleiche Art nicht ständig wiederholen
+  showTip(key, text);
+}
+$('tipx').addEventListener('click', () => { tipClosedKey = tipKey; hideTip(); });
+try { const v = localStorage.getItem('riffleser.tips'); if (v === '0') $('tips').checked = false; } catch {}
+$('tips').addEventListener('change', e => { try { localStorage.setItem('riffleser.tips', e.target.checked ? '1' : '0'); } catch {} if (!e.target.checked) hideTip(); });
+
 // ---------- Notenbahn ----------
 const hw = $('hw'), hctx = hw.getContext('2d');
 let hwDirty = true, hwW = 0, hwH = 0;
@@ -830,6 +897,7 @@ function loop() {
   if (playing) { schedule(); update(false); }
   if (playing || hwDirty || drag) { const t = now(); drawHW(t); vibrate(t); hwDirty = false; }
   if (playing || L.on || bentStrings.size) bendFrame(now());
+  if (playing || L.on) tipTick(now());
   requestAnimationFrame(loop);
 }
 requestAnimationFrame(loop);
@@ -882,6 +950,39 @@ async function listInputs() {
   sel.value = opts.some(o => o.id === keep) ? keep : '';
 }
 
+
+// ---------- Vollbild beim Lernen ----------
+let wakeLock = null;
+async function enterFocus() {
+  if (document.body.classList.contains('focus')) return;
+  document.body.classList.add('focus');
+  $('focusExit').hidden = false;
+  // zwei Spalten (im Querformat nebeneinander, im Hochformat per CSS ineinander verschränkt)
+  const w = document.querySelector('.stage>.wrap'), fl = document.createElement('div'), fr = document.createElement('div');
+  fl.id = 'fleft'; fr.id = 'fright';
+  ['.now', '.fbstage', '.hwhead', '#hw', '.player'].forEach(q => fl.appendChild(document.querySelector(q)));
+  ['.grips', '#lpanel', '.learn'].forEach(q => { const el = document.querySelector(q); if (el) fr.appendChild(el); });
+  w.append(fl, fr);
+  try { if (document.documentElement.requestFullscreen && !window.claude) await document.documentElement.requestFullscreen({ navigationUI: 'hide' }); } catch {}
+  try { wakeLock = await navigator.wakeLock?.request('screen'); } catch {}
+  $('top').scrollTop = 0; window.scrollTo(0, 0);
+  setTimeout(() => { hwRO.disconnect(); hwRO.observe(hw); if (S.clusters.length) update(true); }, 50);
+}
+function exitFocus() {
+  if (!document.body.classList.contains('focus')) return;
+  document.body.classList.remove('focus');
+  $('focusExit').hidden = true;
+  const w = document.querySelector('.stage>.wrap');
+  if (L.on) document.querySelector('.fbstage').after($('lpanel'));
+  ['.now', '.grips', '.fbstage', '.hwhead', '#hw', '.player', '.learn'].forEach(q => w.appendChild(document.querySelector(q)));
+  if (!L.on) $('learn').appendChild($('lpanel'));
+  $('fleft')?.remove(); $('fright')?.remove();
+  try { if (document.fullscreenElement) document.exitFullscreen(); } catch {}
+  try { wakeLock?.release(); } catch {} wakeLock = null;
+  setTimeout(() => { hwRO.disconnect(); hwRO.observe(hw); }, 50);
+}
+document.addEventListener('visibilitychange', async () => { if (document.visibilityState === 'visible' && document.body.classList.contains('focus')) { try { wakeLock = await navigator.wakeLock?.request('screen'); } catch {} } });
+
 // ---------- Lernen ----------
 const L = { on: false, list: [], i: 0, mic: null, an: null, buf: null, fbuf: null, stable: 0, raf: 0, mute: 0, t0: 0, hits: 0, trainer: false, round: 0 };
 const canMic = !!(navigator.mediaDevices?.getUserMedia) && !window.claude;
@@ -915,8 +1016,9 @@ async function startLearn(list, mode) {
   L.on = true; L.i = 0; L.hits = 0; L.t0 = Date.now();
   $('lpanel').hidden = false; $('lpanel').classList.remove('done');
   // Panel direkt unter das Griffbrett, damit beides zusammen sichtbar ist
-  document.querySelector('.fbwrap').after($('lpanel'));
-  document.querySelector('.now').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  if (document.body.classList.contains('focus')) $('fright').insertBefore($('lpanel'), $('fright').querySelector('.learn'));
+  else document.querySelector('.fbstage').after($('lpanel'));
+  enterFocus();
   $('lStart').textContent = 'Von vorn';
   showStep();
   if (canMic && !L.mic) {
@@ -932,7 +1034,8 @@ async function startLearn(list, mode) {
   if (L.mic && !L.raf) listen();
 }
 function stopLearn() {
-  L.on = false; L.cur = null; gripKey = ''; $('lpanel').hidden = true; $('learn').appendChild($('lpanel')); $('lStart').textContent = 'Schritt für Schritt üben';
+  L.on = false; L.cur = null; gripKey = ''; $('lpanel').hidden = true; $('learn').appendChild($('lpanel'));
+  if (!L.trainer) exitFocus(); $('lStart').textContent = 'Schritt für Schritt üben';
   cancelAnimationFrame(L.raf); L.raf = 0;
   if (L.mic) { L.mic.getTracks().forEach(t => t.stop()); L.mic = null; }
 }
@@ -1043,11 +1146,12 @@ function startTrainer() {
   $('loop').checked = true;
   setRate(0.6);
   $('tStart').textContent = 'Trainer stoppen';
+  enterFocus();
   $('lSub').textContent = 'Runde 1 · Tempo 60 %';
   seek(loopStart()); play();
 }
 function stopTrainer() {
-  L.trainer = false; $('tStart').textContent = 'Tempo-Trainer';
+  L.trainer = false; if (!L.on) exitFocus(); $('tStart').textContent = 'Tempo-Trainer';
   $('lSub').textContent = 'Übt den gewählten Abschnitt oder den ganzen Song.';
   stopPlayback();
 }
@@ -1066,6 +1170,8 @@ function setRate(r) {
 $('lStart').addEventListener('click', () => startLearn());
 $('gStart').addEventListener('click', startGrips);
 $('lStop').addEventListener('click', stopLearn);
+$('focusExit').addEventListener('click', () => { if (L.on) stopLearn(); if (L.trainer) stopTrainer(); exitFocus(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && document.body.classList.contains('focus')) $('focusExit').click(); });
 $('lPrev').addEventListener('click', () => step(-1));
 $('lNext').addEventListener('click', () => (L.i >= L.list.length - 1 ? hit() : step(1)));
 $('lPlay').addEventListener('click', playRef);

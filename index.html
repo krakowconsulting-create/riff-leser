@@ -170,6 +170,48 @@ pre.tab .tl{color:var(--mute)}
 .fb .str.glow{stroke:#fff;filter:drop-shadow(0 0 6px #ffd36b) drop-shadow(0 0 12px #e0452b)}
 .fb .strum .sw{stroke-dasharray:200;stroke-dashoffset:200;animation:sweep .35s ease-out forwards;filter:drop-shadow(0 0 6px #fff)}
 @keyframes sweep{to{stroke-dashoffset:0}}
+
+.fbstage{position:relative}
+.tip{position:absolute;right:8px;top:-12px;transform:translateY(-100%);z-index:3;max-width:min(340px,80%);background:#fff8ec;color:#2b1b13;border-radius:22px;padding:10px 34px 12px 14px;font-size:15px;line-height:1.35;box-shadow:0 10px 30px rgba(0,0,0,.35);animation:tipin .5s cubic-bezier(.2,1.6,.4,1)}
+.tip .tiph{display:block;font:700 13px Barlow,sans-serif;color:#e0452b;margin-bottom:2px}
+.tip i{position:absolute;background:#fff8ec;border-radius:50%;box-shadow:0 4px 10px rgba(0,0,0,.25)}
+.tip .b1{width:14px;height:14px;right:40px;bottom:-10px}.tip .b2{width:8px;height:8px;right:30px;bottom:-22px}
+.tipx{position:absolute;top:4px;right:4px;min-height:0;width:30px;height:30px;padding:0;justify-content:center;border:0;background:transparent;color:#8a7766;font-size:20px}
+.tip.out{animation:tipout .3s ease-in forwards}
+@keyframes tipin{0%{opacity:0;transform:translateY(-100%) scale(.4) rotate(-6deg);transform-origin:85% 100%}100%{opacity:1;transform:translateY(-100%) scale(1)}}
+@keyframes tipout{to{opacity:0;transform:translateY(-110%) scale(.8)}}
+.tip{animation-name:tipin,float;animation-duration:.5s,3s;animation-delay:0s,.5s;animation-iteration-count:1,infinite;animation-direction:normal,alternate;animation-timing-function:cubic-bezier(.2,1.6,.4,1),ease-in-out}
+@keyframes float{from{transform:translateY(-100%)}to{transform:translateY(calc(-100% - 6px))}}
+
+/* Lernansicht im Vollbild */
+.focusx{position:fixed;z-index:60;top:calc(10px + env(safe-area-inset-top));right:calc(10px + env(safe-area-inset-right));background:rgba(33,21,15,.85)!important;color:var(--bone)!important;border-color:#5a4030!important;backdrop-filter:blur(6px)}
+body.focus{overflow:hidden}
+body.focus .stage{position:fixed;inset:0;z-index:50;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:calc(54px + env(safe-area-inset-top)) 0 calc(16px + env(safe-area-inset-bottom));animation:focusin .45s cubic-bezier(.2,1.2,.4,1)}
+body.focus main,body.focus .head,body.focus details.opts,body.focus .strings,body.focus .now .notes,body.focus .now .title,body.focus .pick,body.focus .lhead button{display:none}
+body.focus .lhead{display:flex}
+body.focus .learn{border:0;margin:0;padding:0}
+body.focus .now{margin:0 0 6px}
+body.focus .now .chord{font-size:40px}
+body.focus .lpanel{margin:12px 0}
+body.focus .hw{height:150px}
+@keyframes focusin{from{opacity:0;transform:scale(.97)}to{opacity:1;transform:none}}
+body.focus .stage>.wrap{display:flex;flex-direction:column}
+body.focus #fleft,body.focus #fright{display:contents}
+body.focus .now{order:1}body.focus .grips{order:2}body.focus .fbstage{order:3}body.focus #lpanel{order:4}body.focus .hwhead{order:5}body.focus #hw{order:6}body.focus .player{order:7}body.focus .learn{order:8}
+body.focus .status{order:0}
+@media (orientation:landscape) and (max-height:560px){
+  body.focus .stage{padding-top:calc(12px + env(safe-area-inset-top))}
+  body.focus .stage>.wrap{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:16px;align-items:start;max-width:none;padding-right:max(18px,env(safe-area-inset-right))}
+  body.focus .status{grid-column:1/-1}
+  body.focus #fleft,body.focus #fright{display:flex;flex-direction:column;min-width:0}
+  body.focus #fright{padding-top:44px}
+  body.focus .grips{grid-template-columns:minmax(0,1fr) minmax(0,1fr);margin-top:0}
+  body.focus .gmove{grid-column:1/-1}
+  body.focus .gdia{max-width:76px}
+  body.focus .hw{height:110px}
+  body.focus .now .chord{font-size:30px}
+}
+body.focus .status:not(.busy){display:none}
 /* ---------- Pfeffer: Bewegung und Licht ---------- */
 .stage{position:relative;overflow:hidden;background:radial-gradient(110% 90% at 85% -20%,#5a3122 0%,#2b1b13 55%,#1d120d 100%)}
 .stage>.wrap{position:relative;z-index:1}
@@ -220,6 +262,7 @@ pre.tab .n.on{box-shadow:0 0 0 3px var(--acc),0 0 16px var(--acc)}
 </head>
 <body>
 <div class="stage" id="top">
+  <button class="focusx" id="focusExit" hidden aria-label="Lernansicht verlassen">✕ Verlassen</button>
   <div class="strings" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div>
   <div class="wrap">
     <div class="head">
@@ -257,7 +300,10 @@ pre.tab .n.on{box-shadow:0 0 0 3px var(--acc),0 0 16px var(--acc)}
       <div class="gcard gnext" id="gnextCard"><small>Als Nächstes <span id="gIn"></span></small><span class="gcount"><i id="gCount"></i></span><div class="grow"><b id="gNextName">–</b><div class="gdia" id="gNextDia"></div></div><span class="gsub" id="gNextSub"></span></div>
       <div class="gmove"><small>So greifst du um</small><ul id="gMove"></ul></div>
     </div>
+    <div class="fbstage">
+    <div class="tip" id="tip" hidden role="status" aria-live="polite"><button class="tipx" id="tipx" aria-label="Tipp schließen">×</button><span class="tiph">Tipp</span><span id="tipText"></span><i class="b1"></i><i class="b2"></i></div>
     <div class="fbwrap"><svg class="fb" id="fb" viewBox="0 0 1000 190" role="img" aria-label="Griffbrett mit den aktuell gespielten Tönen"></svg></div>
+    </div>
     <div class="hwhead"><b>Notenbahn</b><span>Die Zahlen sind die Bünde. Wischen zum Spulen.</span></div>
     <canvas class="hw" id="hw" aria-label="Notenbahn: kommende Töne pro Saite"></canvas>
     <div class="player">
@@ -268,6 +314,7 @@ pre.tab .n.on{box-shadow:0 0 0 3px var(--acc),0 0 16px var(--acc)}
       <label><input type="checkbox" id="loop"> Abschnitt wiederholen</label>
       <label><input type="checkbox" id="synth"> Erkannte Töne hören</label>
       <label id="origWrap"><input type="checkbox" id="orig" checked> Original hören</label>
+      <label><input type="checkbox" id="tips" checked> Tipps zeigen</label>
       <label id="guitarWrap" hidden><input type="checkbox" id="guitarOnly"> Nur die Gitarre hören</label>
     </div>
     <div class="learn" id="learn">
