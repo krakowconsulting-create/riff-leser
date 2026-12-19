@@ -44,12 +44,22 @@ export class BasicPitch {
         return [results[0], results[1], results[2]];
     }
     async prepareData(singleChannelAudioData) {
-        const wavSamples = tf.concat1d([
-            tf.zeros([Math.floor(OVERLAP_LENGTH_FRAMES / 2)], 'float32'),
-            tf.tensor(singleChannelAudioData),
-        ]);
+        // Rahmen in JavaScript bilden (wie tf.signal.frame mit padEnd=true).
+        // tf.signal.frame funktioniert im WASM-Rechenkern von tfjs 3.21 nicht (fill ohne dtype).
+        const pad = Math.floor(OVERLAP_LENGTH_FRAMES / 2);
+        const size = pad + singleChannelAudioData.length;
+        const starts = [];
+        for (let s = 0; s < size; s += HOP_SIZE) starts.push(s);
+        const data = new Float32Array(starts.length * AUDIO_N_SAMPLES);
+        starts.forEach((st, i) => {
+            for (let k = 0; k < AUDIO_N_SAMPLES; k++) {
+                const j = st + k - pad;
+                if (st + k >= size) break;
+                if (j >= 0) data[i * AUDIO_N_SAMPLES + k] = singleChannelAudioData[j];
+            }
+        });
         return [
-            tf.expandDims(tf.signal.frame(wavSamples, AUDIO_N_SAMPLES, HOP_SIZE, true, 0), -1),
+            tf.tensor3d(data, [starts.length, AUDIO_N_SAMPLES, 1]),
             singleChannelAudioData.length,
         ];
     }

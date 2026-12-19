@@ -36,7 +36,21 @@ async function loadModel() {
     signature: m.signature, weightSpecs: m.weightsManifest[0].weights, weightData: bytes.buffer,
   }));
 }
-let bp = null;
+let bp = null, backendInfo = '';
+const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+// iPhones rechnen in WebGL oft nur mit halber Genauigkeit; dann liefert das Modell keine Töne. Dort WASM nehmen.
+async function pickBackend(force) {
+  await tf.ready();
+  let f32 = false;
+  try { f32 = tf.getBackend() === 'webgl' && tf.env().getBool('WEBGL_RENDER_FLOAT32_CAPABLE'); } catch {}
+  const want = force || (/backend=webgl/.test(location.search) && f32 && !isIOS ? 'webgl' : 'wasm');
+  if (want === 'wasm' && tf.wasm) {
+    tf.wasm.setWasmPaths(new URL('./lib/tfwasm/', import.meta.url).href);
+    try { if (!(await tf.setBackend('wasm'))) throw 0; } catch { await tf.setBackend('cpu'); }
+  } else if (want !== tf.getBackend()) await tf.setBackend(want);
+  await tf.ready();
+  backendInfo = tf.getBackend();
+}
 function model() {
   if (!globalThis.tf) throw new Error('TensorFlow konnte nicht geladen werden.');
   if (!bp) bp = new BasicPitch(loadModel());
@@ -157,6 +171,7 @@ async function analyze() {
     }
     const r0 = await resample(src, f0, t0, $('focus').checked);
     const samples = r0.samples, offset = r0.offset + shift;
+    if (!backendInfo) { setStatus(true, 'Rechenkern wird vorbereitet …', 0.04); await pickBackend(); }
     const m = model();
     const frames = [], onsets = [], contours = [];
     const secs = samples.length / SR;
@@ -172,8 +187,14 @@ async function analyze() {
     })).filter(n => n.d > 0.05);
     S.savedId = null;
     loadResult({ notes, duration: S.decoded.duration, tuning: tunSel.value, title: S.title });
-    setStatus(true, `${notes.length} Töne erkannt.`, 1);
-    setTimeout(() => setStatus(false), 2500);
+    if (!notes.length && backendInfo === 'webgl') {
+      // Sicherheitsnetz: noch einmal mit WASM rechnen
+      bp = null; await pickBackend('wasm');
+      $('rerun').disabled = false; $('demo').disabled = false;
+      return await analyze();
+    }
+    setStatus(true, notes.length ? `${notes.length} Töne erkannt.` : 'Keine Töne erkannt. Versuch einen anderen Abschnitt oder eine höhere Empfindlichkeit.', 1);
+    if (notes.length) setTimeout(() => setStatus(false), 2500);
   } catch (e) {
     console.error(e);
     setStatus(true, 'Analyse fehlgeschlagen: ' + (e.message || e), 0);
@@ -669,6 +690,9 @@ function wavBlob(samples, sr) {
   return new Blob([b], { type: 'audio/wav' });
 }
 async function loadDemo() {
+  try { await loadDemoInner(); } catch (e) { console.error(e); setStatus(true, 'Beispiel konnte nicht geladen werden: ' + (e.message || e), 0); $('demo').disabled = false; }
+}
+async function loadDemoInner() {
   stopPlayback();
   setStatus(true, 'Beispiel-Riff wird erzeugt …', 0.01);
   await new Promise(r => setTimeout(r, 30));
