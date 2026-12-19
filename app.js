@@ -20,6 +20,7 @@ tunSel.innerHTML = Object.entries(M.TUNINGS).map(([k, v]) => `<option value="${k
 
 function setStatus(on, text, p) {
   $('status').classList.toggle('on', on);
+  $('status').classList.toggle('busy', on && p != null && p > 0 && p < 1);
   if (text != null) $('msg').textContent = text;
   if (p != null) $('prog').style.width = Math.round(p * 100) + '%';
 }
@@ -183,6 +184,7 @@ async function analyze() {
 
 function loadResult({ notes, duration, tuning, title }) {
   window.__riff = S;
+  notes.sort((a, b) => a.t - b.t);
   S.notes = notes; S.duration = duration; S.tuning = tuning in M.TUNINGS ? tuning : 'standard'; S.title = title || '';
   tunSel.value = S.tuning;
   const open = M.TUNINGS[S.tuning].open;
@@ -195,7 +197,7 @@ function loadResult({ notes, duration, tuning, title }) {
   if (!$('rname').value && S.title) $('rname').value = S.title;
   drawFretboard(); renderChords(); renderTab();
   curCluster = -2; curChord = -2;
-  update(true);
+  update(true); hwDirty = true;
 }
 
 // ---------- Griffbrett ----------
@@ -219,20 +221,31 @@ function drawFretboard() {
     s += `<text x="${(fx(f) + fx(f - 1)) / 2}" y="${FB.H - 3}" fill="#a89580" font-size="12" text-anchor="middle" font-family="Barlow">${f}</text>`;
   }
   for (let i = 0; i < 6; i++) {
-    s += `<line x1="${FB.nut - 2}" x2="${FB.W}" y1="${sy(i)}" y2="${sy(i)}" stroke="#d8c39a" stroke-width="${3.2 - i * 0.45}"/>`;
+    s += `<line class="str" id="str${i}" x1="${FB.nut - 2}" x2="${FB.W}" y1="${sy(i)}" y2="${sy(i)}" stroke="#d8c39a" stroke-width="${3.2 - i * 0.45}"/>`;
     s += `<text x="16" y="${sy(i) + 5}" fill="#efe4d0" font-size="16" font-weight="600" text-anchor="middle" font-family="Barlow">${esc(labs[i])}</text>`;
   }
   s += `<g id="fbNext"></g><g id="fbDots"></g>`;
   $('fb').innerHTML = s;
 }
+const SCOL = ['#c58bff', '#6fb1ff', '#5fd3b0', '#ffd36b', '#ffa24c', '#ff6a4a'];
 const dotX = f => (f === 0 ? FB.nut - 20 : (fx(f) + fx(f - 1)) / 2);
 function drawDots(c, next) {
-  const dots = c ? c.notes.filter(n => n.s >= 0).map(n =>
-    `<circle cx="${dotX(n.f)}" cy="${sy(n.s)}" r="13" fill="#e0452b" stroke="#fff" stroke-width="2"/>` +
-    `<text x="${dotX(n.f)}" y="${sy(n.s) + 5}" fill="#fff" font-size="13" font-weight="700" text-anchor="middle" font-family="Barlow">${esc(M.noteName(n.p))}</text>`).join('') : '';
+  const dots = c ? c.notes.filter(n => n.s >= 0).map(n => {
+    const col = SCOL[n.s], x = dotX(n.f), y = sy(n.s);
+    return `<circle class="ring" cx="${x}" cy="${y}" r="13" stroke="${col}"/>` +
+      `<g class="dot" style="color:${col}"><circle cx="${x}" cy="${y}" r="14" fill="${col}" stroke="#fff" stroke-width="2"/>` +
+      `<text x="${x}" y="${y + 5}" fill="#1a0f0a" font-size="13" font-weight="700" text-anchor="middle" font-family="Barlow">${esc(M.noteName(n.p))}</text></g>`;
+  }).join('') : '';
   const nx = next ? next.notes.filter(n => n.s >= 0).map(n =>
     `<circle cx="${dotX(n.f)}" cy="${sy(n.s)}" r="12" fill="none" stroke="#efe4d0" stroke-width="2" stroke-dasharray="4 3" opacity=".7"/>`).join('') : '';
   $('fbDots').innerHTML = dots; $('fbNext').innerHTML = nx;
+  // auf kleinen Bildschirmen das Griffbrett zu den Tönen mitscrollen
+  const wrap = document.querySelector('.fbwrap'), fs = c?.notes.filter(n => n.s >= 0) || [];
+  if (fs.length && wrap.scrollWidth > wrap.clientWidth + 4) {
+    const mx = fs.reduce((a, n) => a + dotX(n.f), 0) / fs.length / FB.W * wrap.scrollWidth;
+    const target = mx - wrap.clientWidth / 2;
+    if (Math.abs(target - wrap.scrollLeft) > wrap.clientWidth * 0.3) wrap.scrollTo({ left: target, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  }
 }
 
 // ---------- Akkorde ----------
@@ -376,18 +389,20 @@ async function play() {
     try { await audio.play(); } catch (e) { console.error(e); return; }
   } else { posStart = t0; clockStart = c.currentTime; }
   playing = true; resetPtr(t0);
+  $('play').classList.add('playing');
   $('play').textContent = '❚❚ Pause'; $('play').setAttribute('aria-label', 'Pause');
 }
 function stopPlayback() {
   if (hasAudio()) audio.pause(); else posStart = now();
   playing = false; silence();
+  $('play').classList.remove('playing');
   $('play').textContent = '▶ Abspielen'; $('play').setAttribute('aria-label', 'Abspielen');
 }
 function seek(t) {
   t = Math.max(0, Math.min(S.duration, t));
   if (hasAudio()) audio.currentTime = Math.max(0, t - audioOffset);
   else { posStart = t; clockStart = actx ? actx.currentTime : 0; }
-  resetPtr(t); update(true);
+  resetPtr(t); update(true); hwDirty = true;
 }
 const loopStart = () => (parseFloat($('from').value) || 0);
 const loopEnd = () => Math.min(S.duration, parseFloat($('to').value) || S.duration);
@@ -454,7 +469,8 @@ function update(force) {
   if (chi !== curChord || force) {
     curChord = chi;
     const ch = S.chords[chi];
-    $('nowChord').textContent = ch ? ch.name : '–';
+    const nc = $('nowChord');
+    if (nc.textContent !== (ch ? ch.name : '–')) { nc.textContent = ch ? ch.name : '–'; nc.classList.remove('pop'); void nc.offsetWidth; nc.classList.add('pop'); }
     document.querySelectorAll('.chip.on,.shape.on').forEach(e => e.classList.remove('on'));
     if (ch) {
       const chip = document.querySelector(`.chip[data-i="${chi}"]`);
@@ -464,7 +480,86 @@ function update(force) {
     }
   }
 }
-function loop() { if (playing) { schedule(); update(false); } requestAnimationFrame(loop); }
+
+// ---------- Notenbahn ----------
+const hw = $('hw'), hctx = hw.getContext('2d');
+let hwDirty = true, hwW = 0, hwH = 0;
+const hwRO = new ResizeObserver(() => {
+  const r = hw.getBoundingClientRect(), dpr = Math.min(2, window.devicePixelRatio || 1);
+  hwW = r.width; hwH = r.height; hw.width = Math.round(r.width * dpr); hw.height = Math.round(r.height * dpr);
+  hctx.setTransform(dpr, 0, 0, dpr, 0, 0); hwDirty = true;
+});
+hwRO.observe(hw);
+const hwPPS = () => Math.max(70, hwW * 0.72 / 4);
+function rr(x, y, w, h, r) { hctx.beginPath(); hctx.roundRect ? hctx.roundRect(x, y, w, h, r) : hctx.rect(x, y, w, h); }
+function drawHW(t) {
+  if (!hwW) return;
+  const W = hwW, H = hwH, hit = Math.max(60, W * 0.22), pps = hwPPS(), lane = (H - 20) / 6;
+  hctx.clearRect(0, 0, W, H);
+  // Spuren
+  for (let s = 0; s < 6; s++) {
+    const y = 10 + (5 - s) * lane;
+    hctx.fillStyle = s % 2 ? 'rgba(255,255,255,0.025)' : 'rgba(255,255,255,0.05)';
+    hctx.fillRect(0, y, W, lane);
+    hctx.fillStyle = SCOL[s]; hctx.globalAlpha = 0.9; hctx.fillRect(0, y + 2, 4, lane - 4); hctx.globalAlpha = 1;
+  }
+  // Sekundenraster
+  hctx.fillStyle = 'rgba(239,228,208,0.35)'; hctx.font = '11px Barlow, sans-serif';
+  for (let k = Math.floor(t - hit / pps); k <= t + (W - hit) / pps; k++) {
+    const x = hit + (k - t) * pps;
+    hctx.fillRect(x, 10, 1, H - 20);
+    if (k >= 0 && k % 2 === 0) hctx.fillText(M.fmtTime(k), x + 3, H - 1);
+  }
+  // Töne
+  const t0 = t - hit / pps - 2, t1 = t + (W - hit) / pps;
+  let i = 0, lo = 0, hi = S.notes.length;
+  while (lo < hi) { const m = (lo + hi) >> 1; if (S.notes[m].t < t0) lo = m + 1; else hi = m; }
+  hctx.textAlign = 'center'; hctx.textBaseline = 'middle';
+  for (i = lo; i < S.notes.length && S.notes[i].t < t1; i++) {
+    const n = S.notes[i];
+    if (!(n.s >= 0)) continue;
+    const x = hit + (n.t - t) * pps, w = Math.max(20, n.d * pps), y = 10 + (5 - n.s) * lane + lane * 0.14, h = lane * 0.72;
+    if (x + w < 0) continue;
+    const active = t >= n.t - 0.01 && t <= n.t + Math.max(n.d, 0.12);
+    const past = x + w < hit && !active;
+    hctx.globalAlpha = past ? 0.25 : 1;
+    if (active) { hctx.shadowColor = SCOL[n.s]; hctx.shadowBlur = 18; }
+    hctx.fillStyle = SCOL[n.s]; rr(x, y, w, h, Math.min(8, h / 2)); hctx.fill();
+    hctx.shadowBlur = 0;
+    hctx.fillStyle = '#1a0f0a'; hctx.font = `700 ${Math.round(h * (w < 28 ? 0.5 : 0.62))}px Barlow, sans-serif`;
+    hctx.fillText(String(n.f) + (n.bend ? '↗' : ''), x + Math.min(w, 34) / 2 + (n.bend ? 2 : 0), y + h / 2 + 1);
+  }
+  hctx.globalAlpha = 1; hctx.textAlign = 'start'; hctx.textBaseline = 'alphabetic';
+  // Spiellinie
+  const g = hctx.createLinearGradient(hit - 14, 0, hit + 14, 0);
+  g.addColorStop(0, 'rgba(224,69,43,0)'); g.addColorStop(0.5, 'rgba(224,69,43,0.35)'); g.addColorStop(1, 'rgba(224,69,43,0)');
+  hctx.fillStyle = g; hctx.fillRect(hit - 14, 0, 28, H);
+  hctx.fillStyle = '#efe4d0'; hctx.fillRect(hit - 1.5, 4, 3, H - 8);
+  if (!S.notes.length) {
+    hctx.fillStyle = 'rgba(239,228,208,0.6)'; hctx.font = '15px Barlow, sans-serif'; hctx.textAlign = 'center';
+    hctx.fillText('Hier fliegen die Töne vorbei, sobald etwas geladen ist.', W / 2, H / 2); hctx.textAlign = 'start';
+  }
+}
+let drag = null;
+hw.addEventListener('pointerdown', e => { if (!S.notes.length) return; drag = { x: e.clientX, t: now() }; hw.setPointerCapture(e.pointerId); });
+hw.addEventListener('pointermove', e => { if (!drag) return; seek(drag.t - (e.clientX - drag.x) / hwPPS()); hwDirty = true; });
+hw.addEventListener('pointerup', () => { drag = null; });
+hw.addEventListener('pointercancel', () => { drag = null; });
+let vibOn = new Set();
+function vibrate(t) {
+  const want = new Set();
+  if (playing) for (const c of [S.clusters[curCluster]]) if (c && t <= c.end) c.notes.forEach(n => n.s >= 0 && want.add(n.s));
+  for (let s = 0; s < 6; s++) {
+    const on = want.has(s);
+    if (on !== vibOn.has(s)) $('str' + s)?.classList.toggle('vib', on);
+  }
+  vibOn = want;
+}
+function loop() {
+  if (playing) { schedule(); update(false); }
+  if (playing || hwDirty || drag) { const t = now(); drawHW(t); vibrate(t); hwDirty = false; }
+  requestAnimationFrame(loop);
+}
 requestAnimationFrame(loop);
 
 $('tab').addEventListener('click', e => {
@@ -726,6 +821,8 @@ if ('serviceWorker' in navigator && !window.claude && location.protocol === 'htt
   } catch (e) { console.error(e); }
 })();
 
+const io = 'IntersectionObserver' in window ? new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); } }), { threshold: 0.08 }) : null;
+document.querySelectorAll('.reveal').forEach(el => (io ? io.observe(el) : el.classList.add('in')));
 drawFretboard();
 // Beim Öffnen gleich das Beispiel zeigen
 loadDemo();

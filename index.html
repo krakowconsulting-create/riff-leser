@@ -62,7 +62,8 @@ details.opts summary{cursor:pointer;min-height:44px;display:inline-flex;align-it
 .now .title{margin-left:auto;color:#cbbba5;text-align:right}
 .fb{width:100%;display:block;border-radius:8px}
 .fbwrap{overflow-x:auto}
-.fbwrap svg{min-width:640px}
+.fbwrap svg{min-width:600px}
+@media(max-width:500px){.hwhead span{display:none}}
 .player{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;margin-top:14px}
 .player .time{font-variant-numeric:tabular-nums;min-width:96px}
 .player input[type=range]{flex:1 1 220px;min-width:160px;height:44px}
@@ -95,14 +96,61 @@ pre.tab .tl{color:var(--mute)}
 .notes-box{color:var(--mute);font-size:15px;max-width:75ch;padding-bottom:40px}
 .empty{color:var(--mute);padding:10px 0}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto!important}}
+/* ---------- Pfeffer: Bewegung und Licht ---------- */
+.stage{position:relative;overflow:hidden;background:radial-gradient(110% 90% at 85% -20%,#5a3122 0%,#2b1b13 55%,#1d120d 100%)}
+.stage>.wrap{position:relative;z-index:1}
+.strings{position:absolute;inset:0;pointer-events:none;opacity:.16;z-index:0}
+.strings i{position:absolute;left:-10%;right:-10%;height:2px;background:linear-gradient(90deg,transparent,#e8d3a8 15%,#e8d3a8 85%,transparent);animation:sway 7s ease-in-out infinite}
+.strings i:nth-child(1){top:9%;height:1px}.strings i:nth-child(2){top:15%;animation-delay:-1s;height:1.3px}.strings i:nth-child(3){top:21%;animation-delay:-2s;height:1.6px}
+.strings i:nth-child(4){top:27%;animation-delay:-3s;height:2px}.strings i:nth-child(5){top:33%;animation-delay:-4s;height:2.4px}.strings i:nth-child(6){top:39%;animation-delay:-5s;height:2.8px}
+@keyframes sway{0%,100%{transform:translateY(0) rotate(-.6deg)}50%{transform:translateY(10px) rotate(.6deg)}}
+h1{display:flex;align-items:center;gap:12px;letter-spacing:.5px}
+h1 svg{width:.8em;height:.8em;flex:none;filter:drop-shadow(0 0 12px rgba(224,69,43,.6));animation:pick 4s ease-in-out infinite;transform-origin:50% 40%}
+@keyframes pick{0%,100%{transform:rotate(-8deg)}50%{transform:rotate(8deg)}}
+button,.btn{transition:transform .12s,box-shadow .2s,background .2s}
+button:active:not(:disabled),.btn:active{transform:scale(.95)}
+button.pri:not(:disabled):hover,.btn.pri:hover{box-shadow:0 0 0 4px rgba(224,69,43,.25),0 6px 22px rgba(224,69,43,.45)}
+#play.playing{animation:glow 1.6s ease-in-out infinite}
+@keyframes glow{0%,100%{box-shadow:0 0 0 0 rgba(224,69,43,.55)}50%{box-shadow:0 0 0 10px rgba(224,69,43,0)}}
+#rec.pri{animation:glow 1.2s ease-in-out infinite}
+.eq{display:none;gap:3px;height:22px;align-items:flex-end;flex:none}.status.busy .eq{display:flex}
+.eq i{width:4px;height:30%;background:var(--acc);border-radius:2px;animation:eq .8s ease-in-out infinite}
+.eq i:nth-child(2){animation-delay:-.2s}.eq i:nth-child(3){animation-delay:-.45s}.eq i:nth-child(4){animation-delay:-.1s}.eq i:nth-child(5){animation-delay:-.6s}
+@keyframes eq{0%,100%{height:20%}50%{height:100%}}
+.bar i{background:linear-gradient(90deg,#e0452b,#ff8a5c,#e0452b);background-size:200% 100%;animation:shine 1.4s linear infinite}
+@keyframes shine{to{background-position:-200% 0}}
+.now .chord{text-shadow:0 0 28px rgba(224,69,43,.55)}
+.now .chord.pop{animation:pop .5s cubic-bezier(.2,1.6,.4,1)}
+@keyframes pop{0%{transform:translateY(14px) scale(.7);opacity:0}100%{transform:none;opacity:1}}
+.fb .str{transition:stroke .2s}
+.fb .str.vib{animation:vib .06s linear infinite;stroke:#fff3d6}
+@keyframes vib{0%,100%{transform:translateY(-1.3px)}50%{transform:translateY(1.3px)}}
+.fb .dot{transform-box:fill-box;transform-origin:center;animation:dotin .3s cubic-bezier(.2,1.7,.4,1);filter:drop-shadow(0 0 7px currentColor)}
+.fb .ring{transform-box:fill-box;transform-origin:center;animation:ring .8s ease-out forwards;fill:none;stroke-width:3}
+@keyframes dotin{from{transform:scale(0)}to{transform:scale(1)}}
+@keyframes ring{from{transform:scale(.7);opacity:.9}to{transform:scale(2.8);opacity:0}}
+.hwhead{display:flex;justify-content:space-between;align-items:baseline;margin:16px 0 6px;color:#cbbba5;font-size:14px}
+.hwhead b{font:700 20px "Barlow Condensed",sans-serif;color:var(--bone)}
+.hw{width:100%;height:170px;display:block;border-radius:10px;background:#160d09;touch-action:pan-y;cursor:grab}
+.hw:active{cursor:grabbing}
+.chip{transition:transform .2s,background .2s,color .2s}
+.chip.on{transform:scale(1.08);box-shadow:0 6px 18px rgba(224,69,43,.4)}
+.shape{transition:transform .25s,box-shadow .25s}
+.shape.on{transform:translateY(-6px);box-shadow:0 0 0 2px var(--acc),0 14px 30px rgba(224,69,43,.3)}
+pre.tab .n{transition:background .15s,box-shadow .15s}
+pre.tab .n.on{box-shadow:0 0 0 3px var(--acc),0 0 16px var(--acc)}
+.reveal{opacity:0;transform:translateY(24px);transition:opacity .6s,transform .6s}
+.reveal.in{opacity:1;transform:none}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}.reveal{opacity:1;transform:none}}
 </style>
 </head>
 <body>
 <div class="stage" id="top">
+  <div class="strings" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div>
   <div class="wrap">
     <div class="head">
       <div>
-        <h1>Riff-Leser</h1>
+        <h1><svg viewBox="0 0 100 100" aria-hidden="true"><path d="M50 96C38 80 8 52 8 30 8 12 26 4 50 4s42 8 42 26c0 22-30 50-42 66z" fill="#e0452b"/></svg>Riff-Leser</h1>
         <p>Lade einen Song oder ein Snippet hoch oder nimm ihn auf. Die App hört die Töne heraus und zeigt dir Riffs, Solos und Akkorde als Tabulatur und Griffbilder zum Nachspielen.</p>
       </div>
       <div class="load drop" id="drop">
@@ -122,7 +170,7 @@ pre.tab .tl{color:var(--mute)}
         <button id="rerun" disabled>Neu analysieren</button>
       </div>
     </details>
-    <div class="status" id="status" role="status"><div class="bar"><i id="prog"></i></div><span id="msg">Lädt …</span></div>
+    <div class="status" id="status" role="status"><div class="eq" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div><div class="bar"><i id="prog"></i></div><span id="msg">Lädt …</span></div>
 
     <div class="now" aria-live="off">
       <div class="chord" id="nowChord">–</div>
@@ -130,6 +178,8 @@ pre.tab .tl{color:var(--mute)}
       <div class="title" id="nowTitle"></div>
     </div>
     <div class="fbwrap"><svg class="fb" id="fb" viewBox="0 0 1000 190" role="img" aria-label="Griffbrett mit den aktuell gespielten Tönen"></svg></div>
+    <div class="hwhead"><b>Notenbahn</b><span>Die Zahlen sind die Bünde. Wischen zum Spulen.</span></div>
+    <canvas class="hw" id="hw" aria-label="Notenbahn: kommende Töne pro Saite"></canvas>
     <div class="player">
       <button class="pri" id="play" disabled aria-label="Abspielen">▶ Abspielen</button>
       <span class="time" id="time">0:00 / 0:00</span>
@@ -144,13 +194,13 @@ pre.tab .tl{color:var(--mute)}
 </div>
 
 <main class="wrap">
-  <section class="blk">
+  <section class="blk reveal">
     <h2>Akkorde</h2>
     <div class="chips" id="chips"><div class="empty">Die Akkordfolge erscheint hier nach der Analyse.</div></div>
     <div class="shapes" id="shapes"></div>
   </section>
 
-  <section class="blk">
+  <section class="blk reveal">
     <h2>Tabulatur: Riffs und Solos</h2>
     <div class="tabtools">
       <button id="copy" disabled>Tab kopieren</button>
@@ -159,7 +209,7 @@ pre.tab .tl{color:var(--mute)}
     <pre class="tab" id="tab">Noch keine Tabulatur.</pre>
   </section>
 
-  <section class="blk">
+  <section class="blk reveal">
     <h2>Gespeicherte Riffs</h2>
     <div class="savebar">
       <input type="text" id="rname" placeholder="Name, z. B. Intro-Riff" aria-label="Name zum Speichern">
@@ -169,7 +219,7 @@ pre.tab .tl{color:var(--mute)}
     <div class="lib" id="lib"><div class="empty">Noch nichts gespeichert.</div></div>
   </section>
 
-  <section class="blk notes-box">
+  <section class="blk notes-box reveal">
     <h2>So funktioniert es</h2>
     <p>Die Erkennung läuft komplett in deinem Browser mit dem offenen Modell „Basic Pitch“ von Spotify. Am besten klappt es mit Aufnahmen, in denen die Gitarre deutlich vorne ist. In einem kompletten Mix mit Bass, Gesang und Schlagzeug werden auch andere Instrumente mit erkannt. Dann hilft es, einen kurzen Abschnitt zu wählen.</p>
     <p>Gespeichert werden die erkannten Töne, Tabs und Akkorde, nicht die Audiodatei. Zum Üben spielt die App die erkannten Töne selbst ab, auch langsamer.</p>

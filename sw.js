@@ -1,5 +1,5 @@
 // Offline-Cache: App-Dateien und Modell werden beim ersten Besuch gespeichert.
-const CACHE = 'riffleser-v2';
+const CACHE = 'riffleser-v3';
 const FILES = ['./', 'index.html', 'app.js', 'music.js', 'bp/inference.js', 'bp/toMidi.js',
   'model/model.json', 'model/weights.json', 'lib/tf.min.js', 'manifest.webmanifest',
   'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
