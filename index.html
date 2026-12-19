@@ -321,6 +321,19 @@ pre.tab .n.on{box-shadow:0 0 0 3px var(--acc),0 0 16px var(--acc)}
 .ppanel.done .pres{animation:bendin .4s ease-out}
 body.focus #ppanel{order:4;margin:12px 0}
 @media (prefers-reduced-motion:reduce){.pbig.pop,.pcombo.fire{animation:none}.ptrack .pneedle{transition:none}}
+
+/* Gemerkte Stellen */
+.markadd{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;margin:10px 0}
+.markadd label{flex-direction:column;align-items:flex-start;gap:2px;font-size:13px;color:var(--mute)}
+.markbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:12px;padding:10px 12px;border-radius:12px;background:#1f4a3d;border:1px solid #5fd3b0;color:#e9fff7;animation:bendin .4s ease-out}
+.markbar span{flex:1 1 200px}
+.markbar button:not(.pri){background:transparent;border-color:#5fd3b0;color:#e9fff7}
+.item .pos{font:700 20px "Barlow Condensed",sans-serif;color:var(--acc2);min-width:52px}
+.item.done{opacity:.55}
+.howto{margin:10px 0;border:1px solid var(--line);border-radius:12px;background:var(--card);padding:10px 14px}
+.howto summary{cursor:pointer;font-weight:600;min-height:28px}
+.howto ol{padding-left:20px;margin:8px 0}.howto li{margin:6px 0}
+.howto code{background:light-dark(#efe3d1,#2e231b);padding:1px 5px;border-radius:5px;font-size:14px}
 </style>
 </head>
 <body>
@@ -367,6 +380,7 @@ body.focus #ppanel{order:4;margin:12px 0}
         <button id="rerun" disabled>Neu analysieren</button>
       </div>
     </details>
+    <div class="markbar" id="markbar" hidden><span id="markTxt"></span><button class="pri" id="markGo">Hinspringen</button><button id="markNo" aria-label="Hinweis schließen">✕</button></div>
     <div class="status" id="status" role="status"><div class="eq" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div><div class="bar"><i id="prog"></i></div><span id="msg">Lädt …</span></div>
 
     <div class="now" aria-live="off">
@@ -460,6 +474,38 @@ body.focus #ppanel{order:4;margin:12px 0}
       <span class="hint">Tippe auf eine Zahl, um dorthin zu springen. 7b9 = Bending von Bund 7 bis Ton von Bund 9, h = Hammer-on, p = Pull-off, / = Slide, ~ = Vibrato.</span>
     </div>
     <pre class="tab" id="tab">Noch keine Tabulatur.</pre>
+  </section>
+
+  <section class="blk reveal" id="marksSec">
+    <h2>Gemerkte Stellen</h2>
+    <p class="muted">Per Kurzbefehl am iPhone merkst du dir beim Musikhören einen Song und die Stelle. Wenn du den Song später hier lädst, springt die App direkt dorthin.</p>
+    <div class="savebar">
+      <label class="btn" for="markFile">Merkliste laden<input type="file" id="markFile" accept=".txt,text/plain" hidden></label>
+      <button id="markAddBtn">Von Hand merken</button>
+      <span class="muted" id="markMsg"></span>
+    </div>
+    <details class="howto">
+      <summary>So richtest du den Kurzbefehl am iPhone ein (einmalig, ca. 3 Minuten)</summary>
+      <ol>
+        <li>App <b>Kurzbefehle</b> öffnen, oben rechts <b>+</b>, Namen geben: <b>Riff merken</b>.</li>
+        <li>Aktion <b>Aktuellen Song abrufen</b> hinzufügen (Kategorie Musik).</li>
+        <li><i>Optional, für die Stelle:</i> Aktion <b>Nach Eingabe fragen</b>, Typ <b>Text</b>, Frage: „Stelle? (z. B. 1:23, leer lassen geht auch)“. Die Position im Song kann ein Kurzbefehl leider nicht selbst auslesen.</li>
+        <li>Aktion <b>Text</b> hinzufügen und so füllen (die Variablen über die Leiste über der Tastatur einsetzen):<br>
+          <code>Aktueller Song</code> → antippen, <b>Titel</b> wählen · dann <code> | </code> · <code>Aktueller Song</code> → <b>Interpret</b> · <code> | </code> · <code>Angegebene Eingabe</code> (falls du Schritt 3 hast) · <code> | </code> · <code>Aktuelles Datum</code></li>
+        <li>Aktion <b>An Textdatei anhängen</b>: Dateipfad <b>Riff-Merkliste.txt</b> (landet in iCloud Drive › Kurzbefehle), „Neue Zeile anfügen“ einschalten.</li>
+        <li>Aktion <b>Mitteilung anzeigen</b>: „Riff gemerkt“.</li>
+        <li>Auf einen Druck legen: <b>Einstellungen › Aktionstaste › Kurzbefehl › Riff merken</b> (iPhone 15 Pro und neuer), oder im Kontrollzentrum <b>+ › Steuerelement hinzufügen › Kurzbefehl</b>.</li>
+        <li>Später hier auf <b>Merkliste laden</b> tippen und in iCloud Drive › Kurzbefehle die Datei <b>Riff-Merkliste.txt</b> wählen. Schon übernommene Einträge werden nicht doppelt angelegt.</li>
+      </ol>
+      <p class="muted">Hört Musik nicht in Apple Music (z. B. Spotify, YouTube, Radio)? Dann statt Schritt 2 die Aktion <b>Shazam</b> („Song erkennen“) nehmen und in Schritt 4 deren Titel und Interpret einsetzen.</p>
+    </details>
+    <form class="markadd" id="markAdd" hidden>
+      <label>Song <input type="text" id="mT" required placeholder="z. B. Master of Puppets"></label>
+      <label>Interpret <input type="text" id="mA" placeholder="z. B. Metallica"></label>
+      <label>Stelle <input type="text" id="mP" inputmode="numeric" placeholder="1:23" size="6"></label>
+      <button class="pri" type="submit">Merken</button>
+    </form>
+    <div class="lib" id="marks"></div>
   </section>
 
   <section class="blk reveal">

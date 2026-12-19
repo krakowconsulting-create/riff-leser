@@ -233,7 +233,7 @@ function loadResult({ notes, duration, tuning, title }) {
   $('gStart').disabled = !S.chords.length && !notes.length;
   $('play').disabled = !notes.length; $('copy').disabled = !notes.length; $('save').disabled = !notes.length;
   if (!$('rname').value && S.title) $('rname').value = S.title;
-  drawFretboard(); renderChords(); renderTab(); renderParts();
+  drawFretboard(); renderChords(); renderTab(); renderParts(); offerMark();
   curCluster = -2; curChord = -2;
   update(true); hwDirty = true;
 }
@@ -1558,6 +1558,113 @@ function finishPlay() {
 $('pStart').addEventListener('click', () => (P.on ? stopPlay() : startPlay()));
 $('pAgain').addEventListener('click', () => { $('ppanel').hidden = true; startPlay(); });
 $('pStop').addEventListener('click', stopPlay);
+
+// ---------- Gemerkte Stellen (vom iPhone-Kurzbefehl) ----------
+const MKEY = 'riffleser.marks.v1';
+let marks = (() => { try { return JSON.parse(localStorage.getItem(MKEY) || '[]'); } catch { return []; } })();
+const saveMarks = () => { try { localStorage.setItem(MKEY, JSON.stringify(marks)); } catch {} };
+const norm = x => String(x || '').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/\(.*?\)|\[.*?\]/g, ' ').replace(/[^a-z0-9]+/g, ' ').trim();
+function parsePos(x) {
+  x = String(x || '').trim().replace(',', '.');
+  if (!x) return null;
+  const m = x.match(/^(\d+)[:.](\d{1,2})(?:[.:](\d+))?$/);
+  if (m) return +m[1] * 60 + +m[2];
+  const n = parseFloat(x); return isFinite(n) && n >= 0 ? n : null;
+}
+function addMark(m, quiet) {
+  if (!m.title) return false;
+  const dup = marks.find(x => norm(x.title) === norm(m.title) && norm(x.artist) === norm(m.artist) && (x.pos ?? -1) === (m.pos ?? -1));
+  if (dup) return false;
+  marks.unshift({ id: 'm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), title: m.title.trim(), artist: (m.artist || '').trim(), pos: m.pos ?? null, at: m.at || Date.now(), done: false });
+  saveMarks(); renderMarks();
+  if (!quiet) $('markMsg').textContent = `Gemerkt: ${m.title}${m.pos != null ? ' bei ' + M.fmtTime(m.pos) : ''}`;
+  return true;
+}
+// Zeilen der Merkliste: „Titel | Interpret | Stelle | Datum“ (Stelle und Datum dürfen fehlen)
+function importMarks(text) {
+  let n = 0;
+  for (const line of text.split(/\r?\n/)) {
+    const f = line.split(/\s*[|\t]\s*/);
+    if (!f[0] || !f[0].trim()) continue;
+    const at = Date.parse(f[3] || '') || undefined;
+    if (addMark({ title: f[0], artist: f[1], pos: parsePos(f[2]), at }, true)) n++;
+  }
+  return n;
+}
+function renderMarks() {
+  const box = $('marks');
+  if (!marks.length) { box.innerHTML = '<div class="empty">Noch keine Stelle gemerkt.</div>'; return; }
+  box.innerHTML = marks.map(m => `<div class="item${m.done ? ' done' : ''}"><span class="pos">${m.pos != null ? esc(M.fmtTime(m.pos)) : '–'}</span><span class="nm">${esc(m.title)}<br><small>${esc(m.artist || 'Interpret unbekannt')} · gemerkt am ${esc(new Date(m.at).toLocaleDateString('de-DE'))}</small></span>
+    <button data-mload="${esc(m.id)}">Song laden</button><button data-mpos="${esc(m.id)}" aria-label="Stelle für ${esc(m.title)} ändern">Stelle</button><button data-mdel="${esc(m.id)}" aria-label="${esc(m.title)} aus der Merkliste löschen">Löschen</button></div>`).join('');
+}
+let pendingMark = null, offered = null;
+function matchMark() {
+  const t = norm(S.title); if (t.length < 2) return null;
+  return marks.find(m => { const mt = norm(m.title); return mt.length >= 2 && (t.includes(mt) || mt.includes(t)); }) || null;
+}
+function offerMark() {
+  const m = pendingMark || matchMark();
+  pendingMark = null;
+  if (!m) { $('markbar').hidden = true; return; }
+  offered = m;
+  $('markTxt').textContent = m.pos != null ? `Gemerkt: „${m.title}“ bei ${M.fmtTime(m.pos)}.` : `„${m.title}“ steht auf deiner Merkliste, aber ohne Stelle.`;
+  $('markGo').textContent = m.pos != null ? 'Hinspringen' : 'Stelle setzen';
+  $('markbar').hidden = false;
+}
+function jumpMark(m) {
+  if (m.pos == null) {
+    const v = parsePos(prompt(`Bei welcher Stelle in „${m.title}“? (z. B. 1:23)`, M.fmtTime(now())));
+    if (v == null) return; m.pos = v; saveMarks(); renderMarks();
+  }
+  const a = Math.max(0, m.pos - 2), b = Math.min(S.duration, m.pos + 12);
+  $('from').value = a.toFixed(1); $('to').value = b.toFixed(1); $('loop').checked = true;
+  document.querySelectorAll('#parts .pchip').forEach(x => x.classList.remove('sel'));
+  $('lSub').textContent = `Gewählt: gemerkte Stelle ${M.fmtTime(m.pos)} (${M.fmtTime(a)}–${M.fmtTime(b)})`;
+  seek(a); abText(); renderProg();
+  m.done = true; saveMarks(); renderMarks();
+  $('markbar').hidden = true;
+  if (m.pos > S.duration) $('markTxt').textContent = 'Die gemerkte Stelle liegt hinter dem Ende dieser Datei.';
+  $('top').scrollIntoView({ behavior: 'smooth' });
+}
+$('markGo').addEventListener('click', () => offered && jumpMark(offered));
+$('markNo').addEventListener('click', () => { $('markbar').hidden = true; });
+$('markAddBtn').addEventListener('click', () => { $('markAdd').hidden = !$('markAdd').hidden; if (!$('markAdd').hidden) $('mT').focus(); });
+$('markAdd').addEventListener('submit', e => {
+  e.preventDefault();
+  if (addMark({ title: $('mT').value, artist: $('mA').value, pos: parsePos($('mP').value) })) { $('mT').value = $('mA').value = $('mP').value = ''; $('markAdd').hidden = true; }
+});
+$('markFile').addEventListener('change', async e => {
+  const f = e.target.files[0]; if (!f) return;
+  const n = importMarks(await f.text());
+  $('markMsg').textContent = n ? `${n} neue Stelle${n === 1 ? '' : 'n'} übernommen.` : 'Keine neuen Einträge in der Datei.';
+  e.target.value = '';
+});
+$('marks').addEventListener('click', e => {
+  const l = e.target.closest('[data-mload]'), p = e.target.closest('[data-mpos]'), d = e.target.closest('[data-mdel]');
+  if (l) {
+    const m = marks.find(x => x.id === l.dataset.mload); if (!m) return;
+    // schon gespeichertes Riff zu diesem Song? Dann das öffnen, sonst Datei wählen lassen
+    const r = lib.find(x => { const a = norm(x.name), b = norm(m.title); return a && b && (a.includes(b) || b.includes(a)); });
+    pendingMark = m;
+    if (r) document.querySelector(`[data-open="${CSS.escape(r.id)}"]`)?.click();
+    else { $('markMsg').textContent = `Wähle jetzt die Datei von „${m.title}“ oder nimm den Song auf.`; $('file').click(); }
+  }
+  if (p) {
+    const m = marks.find(x => x.id === p.dataset.mpos); if (!m) return;
+    const v = parsePos(prompt(`Stelle in „${m.title}“ (z. B. 1:23):`, m.pos != null ? M.fmtTime(m.pos) : ''));
+    if (v != null) { m.pos = v; saveMarks(); renderMarks(); }
+  }
+  if (d) { marks = marks.filter(x => x.id !== d.dataset.mdel); saveMarks(); renderMarks(); }
+});
+// Link vom Kurzbefehl: …/?merk=1&t=Titel&a=Interpret&pos=83
+(function fromUrl() {
+  const q = new URLSearchParams(location.search);
+  if (!q.has('merk') && !q.has('t')) return;
+  const ok = addMark({ title: q.get('t') || q.get('title') || '', artist: q.get('a') || q.get('artist') || '', pos: parsePos(q.get('pos')) });
+  history.replaceState(null, '', location.pathname);
+  if (q.get('t')) setTimeout(() => celebrate(ok ? 'Stelle gemerkt' : 'Schon auf der Merkliste', `${q.get('t')}${q.get('a') ? ' · ' + q.get('a') : ''}`), 600);
+})();
+renderMarks();
 
 // ---------- Datei laden ----------
 async function openFile(file) {
