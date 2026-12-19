@@ -228,8 +228,8 @@ function loadResult({ notes, duration, tuning, title }) {
   S.clusters.forEach(c => { c.strum = M.strumInfo(c); c.notes.forEach(n => { if (n.f === 0) n.bend = 0; }); });
   $('nowTitle').textContent = S.title;
   $('seek').max = duration; $('seek').value = 0;
-  if (typeof L !== 'undefined') { if (L.on) stopLearn(); if (L.trainer) stopTrainer(); }
-  $('lStart').disabled = $('tStart').disabled = !notes.length;
+  if (typeof L !== 'undefined') { if (L.on) stopLearn(); if (L.trainer) stopTrainer(); } if (typeof P !== 'undefined' && (P.on || !$('ppanel').hidden)) stopPlay();
+  $('lStart').disabled = $('tStart').disabled = $('pStart').disabled = !notes.length;
   $('gStart').disabled = !S.chords.length && !notes.length;
   $('play').disabled = !notes.length; $('copy').disabled = !notes.length; $('save').disabled = !notes.length;
   if (!$('rname').value && S.title) $('rname').value = S.title;
@@ -493,7 +493,8 @@ function findCluster(t) {
 }
 function update(force) {
   const t = now();
-  if (playing && t >= loopEnd() - 0.02) {
+  if (playing && P.on && t >= Math.min(S.duration, loopEnd() + 0.4 * rate) - 0.02) finishPlay();
+  else if (playing && t >= loopEnd() - 0.02) {
     if ($('loop').checked) { seek(loopStart()); trainerLap(); }
     else if (!hasAudio()) { stopPlayback(); seek(S.duration); }
   }
@@ -867,7 +868,9 @@ function drawHW(t) {
     const up = c.strum.dir === 'up', ya = up ? yTop : yBot, s2 = up ? 6 : -6;
     hctx.fillStyle = '#efe4d0'; hctx.beginPath(); hctx.moveTo(x - 5, ya + s2); hctx.lineTo(x + 5, ya + s2); hctx.lineTo(x, ya); hctx.fill();
   }
-  hctx.globalAlpha = 1; hctx.textAlign = 'start'; hctx.textBaseline = 'alphabetic';
+  hctx.globalAlpha = 1;
+  drawJudges(t, t0, t1, hit, pps, lane);
+  hctx.textAlign = 'start'; hctx.textBaseline = 'alphabetic';
   // Spiellinie
   const g = hctx.createLinearGradient(hit - 14, 0, hit + 14, 0);
   g.addColorStop(0, 'rgba(224,69,43,0)'); g.addColorStop(0.5, 'rgba(224,69,43,0.35)'); g.addColorStop(1, 'rgba(224,69,43,0)');
@@ -876,6 +879,33 @@ function drawHW(t) {
   if (!S.notes.length) {
     hctx.fillStyle = 'rgba(239,228,208,0.6)'; hctx.font = '15px Barlow, sans-serif'; hctx.textAlign = 'center';
     hctx.fillText('Hier fliegen die Töne vorbei, sobald etwas geladen ist.', W / 2, H / 2); hctx.textAlign = 'start';
+  }
+}
+function drawJudges(t, t0, t1, hit, pps, lane) {
+  const nowMs = performance.now();
+  let fresh = null;
+  for (const c of S.clusters) {
+    if (!c.judge || c.t < t0 || c.t > t1) continue;
+    const [, col] = JUDGE[c.judge.k], x = hit + (c.t - t) * pps;
+    const ss = c.notes.filter(n => n.s >= 0).map(n => n.s), hi = Math.max(...ss), lo = Math.min(...ss);
+    const yT = 10 + (5 - hi) * lane + 2, yB = 10 + (5 - lo) * lane + lane - 2;
+    const age = (nowMs - c.judge.at) / 1000;
+    hctx.strokeStyle = col; hctx.lineWidth = 3;
+    if (age < 0.5) { hctx.shadowColor = col; hctx.shadowBlur = 20 * (1 - age * 2); }
+    rr(x - 6, yT, 12 + Math.max(10, (c.end - c.t) * pps * 0.5), yB - yT, 6); hctx.stroke(); hctx.shadowBlur = 0;
+    if (c.judge.k === 'wrong' || c.judge.k === 'miss') { hctx.beginPath(); hctx.moveTo(x - 5, yT + 5); hctx.lineTo(x + 7, yB - 5); hctx.moveTo(x + 7, yT + 5); hctx.lineTo(x - 5, yB - 5); hctx.stroke(); }
+    if (age < 0.9 && (!fresh || c.judge.at > fresh.judge.at)) fresh = c;
+  }
+  if (fresh) {
+    const age = (nowMs - fresh.judge.at) / 900, [txt, col] = JUDGE[fresh.judge.k];
+    hctx.globalAlpha = 1 - age; hctx.fillStyle = col; hctx.font = `700 ${Math.round(22 + 10 * (1 - age))}px "Barlow Condensed", sans-serif`;
+    hctx.textAlign = 'center'; hctx.fillText(txt, hit, 30 - age * 18 + 6); hctx.globalAlpha = 1;
+    // Funken beim Treffer
+    if (fresh.judge.k === 'perfect' || fresh.judge.k === 'good') {
+      for (let k = 0; k < 10; k++) { const a = k / 10 * Math.PI * 2 + fresh.t, r = 8 + age * 46; hctx.globalAlpha = (1 - age) * 0.9; hctx.fillStyle = k % 2 ? col : '#fff4d6'; hctx.beginPath(); hctx.arc(hit + Math.cos(a) * r, hwH / 2 + Math.sin(a) * r * 0.7, 3 * (1 - age) + 1, 0, 7); hctx.fill(); }
+      hctx.globalAlpha = 1;
+    }
+    hwDirty = true;
   }
 }
 let drag = null;
@@ -1007,13 +1037,13 @@ function learnRange() {
   return S.clusters.filter(c => c.t >= a - 0.01 && c.t < b && c.notes.some(n => n.s >= 0));
 }
 async function startLearn(list, mode) {
-  if (L.trainer) stopTrainer();
+  if (L.trainer) stopTrainer(); if (P.on) stopPlay();
   stopPlayback();
   L.mode = Array.isArray(list) ? mode : 'notes';
   L.list = Array.isArray(list) ? list : learnRange();
   L.needRelease = false;
   if (!L.list.length) return;
-  L.on = true; L.i = 0; L.hits = 0; L.t0 = Date.now();
+  L.on = true; L.i = 0; L.hits = 0; L.micHits = 0; L.t0 = Date.now(); L.pkey = L.mode === 'drill' ? 'c:' + L.list[0].label : partKey();
   $('lpanel').hidden = false; $('lpanel').classList.remove('done');
   // Panel direkt unter das Griffbrett, damit beides zusammen sichtbar ist
   if (document.body.classList.contains('focus')) $('fright').insertBefore($('lpanel'), $('fright').querySelector('.learn'));
@@ -1067,6 +1097,8 @@ function hit() {
     $('lHint').textContent = `${L.list.length} Töne in ${M.fmtTime(secs)}. Jetzt mit dem Tempo-Trainer im Zusammenhang üben?`;
     $('lProg').style.width = '100%';
     p.classList.add('done');
+    const q = L.mic ? L.micHits / L.list.length : 0;
+    record(L.pkey, r => { r.runs++; if (L.mic) r.stepBest = Math.max(r.stepBest || 0, q); });
     return;
   }
   step(1);
@@ -1080,11 +1112,11 @@ function playRef() {
   L.mute = performance.now() + 1300; // eigenen Klang nicht als Treffer werten
 }
 // Tonhöhe per Autokorrelation (für Einzeltöne)
-function detectPitch(b, sr) {
+function detectPitch(b, sr, minHz = 70) {
   let rms = 0; for (let i = 0; i < b.length; i++) rms += b[i] * b[i];
   rms = Math.sqrt(rms / b.length);
   if (rms < 0.008) return { rms, f: 0 };
-  const n = 2048, minL = Math.floor(sr / 1300), maxL = Math.floor(sr / 70);
+  const n = 2048, minL = Math.floor(sr / 1300), maxL = Math.floor(sr / minHz);
   let best = 0, bestL = 0;
   const c = new Float32Array(maxL + 2);
   for (let l = minL; l <= maxL + 1; l++) {
@@ -1137,11 +1169,11 @@ function listen() {
     ok = present >= Math.ceil(pcs.length * 0.75);
   }
   L.stable = ok ? L.stable + 1 : 0;
-  if (L.stable >= 4) { L.stable = 0; L.mute = performance.now() + 350; hit(); }
+  if (L.stable >= 4) { L.stable = 0; L.mute = performance.now() + 350; L.micHits++; hit(); }
 }
 // Tempo-Trainer: Abschnitt in Schleife, jede Runde 10 % schneller
 function startTrainer() {
-  if (L.on) stopLearn();
+  if (L.on) stopLearn(); if (P.on) stopPlay();
   L.trainer = true; L.round = 1;
   $('loop').checked = true;
   setRate(0.6);
@@ -1158,6 +1190,8 @@ function stopTrainer() {
 function trainerLap() {
   if (!L.trainer) return;
   L.round++;
+  const done = rate;
+  record(partKey(), r => { if (L.round === 2) r.runs++; r.tempoRun = Math.max(r.tempoRun || 0, done); });
   const nr = Math.min(1, Math.round((rate + 0.1) * 10) / 10);
   setRate(nr);
   $('lSub').textContent = nr >= 1 ? `Runde ${L.round} · Originaltempo erreicht` : `Runde ${L.round} · Tempo ${Math.round(nr * 100)} %`;
@@ -1170,7 +1204,7 @@ function setRate(r) {
 $('lStart').addEventListener('click', () => startLearn());
 $('gStart').addEventListener('click', startGrips);
 $('lStop').addEventListener('click', stopLearn);
-$('focusExit').addEventListener('click', () => { if (L.on) stopLearn(); if (L.trainer) stopTrainer(); exitFocus(); });
+$('focusExit').addEventListener('click', () => { if (L.on) stopLearn(); if (L.trainer) stopTrainer(); if (P.on || !$('ppanel').hidden) stopPlay(); exitFocus(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && document.body.classList.contains('focus')) $('focusExit').click(); });
 $('lPrev').addEventListener('click', () => step(-1));
 $('lNext').addEventListener('click', () => (L.i >= L.list.length - 1 ? hit() : step(1)));
@@ -1186,6 +1220,7 @@ function renderParts() {
     S.parts.map((p, i) => `<button class="pchip ${p.type}" data-p="${i}"><b>${esc(p.label)}</b><small>${M.fmtTime(p.t)}–${M.fmtTime(p.end)}${p.names.length ? ' · ' + esc(p.names.slice(0, 4).join(' ')) : ''}</small></button>`).join('');
   const uniq = [...new Map(S.chords.map(c => [c.name, c])).values()];
   $('pchords').innerHTML = uniq.length ? uniq.map(c => `<button class="pchip cd" data-c="${esc(c.name)}"><b>${esc(c.name)}</b></button>`).join('') : '<small>Keine Akkorde erkannt.</small>';
+  renderProg(); abText();
 }
 function selectPart(el) {
   document.querySelectorAll('#parts .pchip').forEach(b => b.classList.toggle('sel', b === el));
@@ -1195,8 +1230,334 @@ function selectPart(el) {
   $('lSub').textContent = `Gewählt: ${p.label} (${M.fmtTime(p.t)}–${M.fmtTime(p.end)}). ` + (p.type === 'chord' ? 'Tipp: „Griffe üben“.' : 'Tipp: „Schritt für Schritt üben“.');
   seek(p.t);
 }
-$('parts').addEventListener('click', e => { const b = e.target.closest('.pchip'); if (b) { if (L.on) stopLearn(); if (L.trainer) stopTrainer(); selectPart(b); } });
+$('parts').addEventListener('click', e => { const b = e.target.closest('.pchip'); if (b) { if (L.on) stopLearn(); if (L.trainer) stopTrainer(); if (P.on) stopPlay(); selectPart(b); abText(); renderProg(); } });
 $('pchords').addEventListener('click', e => { const b = e.target.closest('.pchip'); if (b) startChordDrill(b.dataset.c); });
+
+// ---------- A/B-Schleife ----------
+function abText() { const a = loopStart(), b = loopEnd(); $('abTxt').textContent = (a > 0 || b < S.duration) ? `${M.fmtTime(a)}–${M.fmtTime(b)}` : ''; }
+$('setA').addEventListener('click', () => { const t = now(); $('from').value = t.toFixed(1); if (loopEnd() <= t) $('to').value = ''; $('loop').checked = true; abText(); });
+$('setB').addEventListener('click', () => { const t = now(); if (t > loopStart() + 0.2) { $('to').value = t.toFixed(1); $('loop').checked = true; seek(loopStart()); } abText(); });
+['from', 'to'].forEach(id => $(id).addEventListener('change', abText));
+
+// ---------- Stimmgerät ----------
+var T = { on: false, st: null, an: null, buf: null, raf: 0, hist: [], good: new Set(), okSince: 0 };
+function tunerStrings() {
+  const open = M.TUNINGS[tunSel.value || S.tuning || 'standard'].open;
+  $('tStrings').innerHTML = open.map((m, s) => `<button data-s="${s}" aria-label="${6 - s}. Saite ${M.noteName(m)} vorspielen"><span>${M.noteName(m)}</span><small>${6 - s}. Saite</small></button>`).join('');
+  return open;
+}
+(function ticks() {
+  let h = '';
+  for (let c = -50; c <= 50; c += 5) {
+    const a = c / 50 * 60 * Math.PI / 180, r1 = 180, r2 = c % 25 ? 168 : 156;
+    h += `<line class="tick${c ? '' : ' mid'}" x1="${200 + Math.sin(a) * r1}" y1="${210 - Math.cos(a) * r1}" x2="${200 + Math.sin(a) * r2}" y2="${210 - Math.cos(a) * r2}"/>`;
+  }
+  $('tTicks').innerHTML = h;
+})();
+async function openTuner() {
+  if (L.on) stopLearn(); if (L.trainer) stopTrainer(); if (typeof P !== 'undefined' && P.on) stopPlay();
+  stopPlayback();
+  T.good = new Set(); T.hist = [];
+  tunerStrings();
+  $('tuner').hidden = false; $('tuner').classList.remove('ok');
+  $('tNote').textContent = '–'; $('tNeedle').style.transform = 'rotate(0deg)';
+  $('tClose').focus();
+  if (!canMic) { $('tInfo').textContent = 'Hier ist kein Mikrofon erlaubt. Öffne die App vom Homescreen (GitHub-Pages-Version), dann geht das Stimmgerät.'; return; }
+  $('tInfo').textContent = 'Schlag eine Saite an.';
+  try {
+    const c = ctx(); if (c.state === 'suspended') await c.resume();
+    T.st = await getInput();
+    T.an = c.createAnalyser(); T.an.fftSize = 8192;
+    c.createMediaStreamSource(T.st).connect(T.an);
+    T.buf = new Float32Array(T.an.fftSize);
+    const tr = T.st.getAudioTracks()[0];
+    $('tSrc').textContent = 'Eingang: ' + (tr?.label || 'Standard');
+    T.on = true; tunerTick();
+  } catch (e) { $('tInfo').textContent = 'Kein Zugriff auf das Mikrofon oder Interface. Bitte in den Einstellungen erlauben.'; }
+}
+function closeTuner() {
+  T.on = false; cancelAnimationFrame(T.raf); T.raf = 0;
+  if (T.st) T.st.getTracks().forEach(t => t.stop()); T.st = null;
+  $('tuner').hidden = true; $('tunerBtn').focus();
+}
+function tunerTick() {
+  T.raf = requestAnimationFrame(tunerTick);
+  if (!T.on || (T.k = (T.k || 0) + 1) % 2) return;
+  T.an.getFloatTimeDomainData(T.buf);
+  const sr = ctx().sampleRate;
+  const { rms, f } = detectPitch(T.buf, sr, 60);
+  $('tLevel').style.width = Math.min(100, rms * 900) + '%';
+  if (!f) { if (rms < 0.006) T.hist = []; return; }
+  T.hist.push(f); if (T.hist.length > 5) T.hist.shift();
+  const fm = [...T.hist].sort((a, b) => a - b)[T.hist.length >> 1];
+  const m = 12 * Math.log2(fm / 440) + 69;
+  const open = M.TUNINGS[tunSel.value || S.tuning || 'standard'].open;
+  // nächste Saite der Stimmung (bei tiefem Ton nahe einer Saite), sonst nächster Halbton
+  let s = 0; open.forEach((o, i) => { if (Math.abs(m - o) < Math.abs(m - open[s])) s = i; });
+  const target = Math.abs(m - open[s]) <= 2.5 ? open[s] : Math.round(m);
+  const cents = Math.max(-50, Math.min(50, (m - target) * 100));
+  $('tNeedle').style.transform = `rotate(${cents / 50 * 60}deg)`;
+  $('tNote').innerHTML = `${M.noteName(target)}<sub>${Math.floor(target / 12) - 1}</sub>`;
+  const ok = Math.abs(cents) < 5;
+  $('tuner').classList.toggle('ok', ok);
+  $('tInfo').textContent = ok ? 'Sauber gestimmt!' : `${Math.abs(Math.round(cents))} Cent ${cents < 0 ? 'zu tief, etwas fester drehen' : 'zu hoch, etwas lockern'} · ${fm.toFixed(1)} Hz`;
+  document.querySelectorAll('#tStrings button').forEach((b, i) => b.classList.toggle('near', target === open[i]));
+  if (ok && target === open[s]) {
+    if (!T.okSince) T.okSince = performance.now();
+    if (performance.now() - T.okSince > 600) { T.good.add(s); $('tStrings').children[s]?.classList.add('good'); }
+  } else T.okSince = 0;
+}
+$('tStrings').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  const open = M.TUNINGS[tunSel.value || S.tuning || 'standard'].open, ac = ctx();
+  if (ac.state === 'suspended') ac.resume();
+  const r = rate; rate = 1; pluck({ p: open[+b.dataset.s], d: 1.6, a: 0.8 }, ac.currentTime + 0.02); rate = r;
+  T.hist = [];
+});
+$('tunerBtn').addEventListener('click', openTuner);
+$('tunerBtn2').addEventListener('click', openTuner);
+$('tClose').addEventListener('click', closeTuner);
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && T.on) closeTuner(); });
+
+// ---------- Fortschritt ----------
+const PKEY = 'riffleser.progress.v1';
+let PROG = (() => { try { return JSON.parse(localStorage.getItem(PKEY) || '{}'); } catch { return {}; } })();
+const saveProg = () => { try { localStorage.setItem(PKEY, JSON.stringify(PROG)); } catch {} };
+const songKey = () => S.savedId || ('t:' + (S.title || 'Riff') + '|' + Math.round(S.duration || 0));
+function partKey() {
+  const sel = document.querySelector('#parts .pchip.sel');
+  if (sel && sel.dataset.p != null) { const p = S.parts[+sel.dataset.p]; if (p) return 'p:' + p.type + ':' + p.t.toFixed(1); }
+  return 'all';
+}
+function partLabel(k) {
+  if (k === 'all') return 'Ganzer Song';
+  if (k.startsWith('c:')) return 'Akkord ' + k.slice(2);
+  const p = S.parts.find(p => 'p:' + p.type + ':' + p.t.toFixed(1) === k);
+  return p ? p.label : 'Teil';
+}
+function level(r) {
+  if (!r) return 0;
+  const clean = (r.stepBest || 0) >= 0.9 || (r.playBest || 0) >= 0.8;
+  if (clean && ((r.playBestFull || 0) >= 0.85 || (r.tempo || 0) >= 1)) return 3;
+  if (clean) return 2;
+  return r.runs ? 1 : 0;
+}
+const LVL = ['', 'Geübt', 'Sauber', 'Sitzt'];
+function record(k, fn) {
+  const sk = songKey();
+  const song = PROG[sk] || (PROG[sk] = {});
+  const r = song[k] || (song[k] = { runs: 0 });
+  const before = level(r);
+  fn(r); r.last = Date.now();
+  song._n = S.parts.length + 1; song._name = S.title;
+  saveProg();
+  const after = level(r);
+  if (after > before && after >= 2) celebrate(`${partLabel(k)}: ${LVL[after]} ${'★'.repeat(after)}`, after === 3 ? 'Im Originaltempo. Stark!' : 'Sauber gespielt. Weiter so!');
+  renderProg();
+}
+function celebrate(txt, sub) {
+  const d = document.createElement('div'); d.className = 'lvlup'; d.setAttribute('role', 'status');
+  d.innerHTML = `${esc(txt)}<small>${esc(sub)}</small>`;
+  document.body.appendChild(d); setTimeout(() => d.remove(), 2700);
+}
+function renderProg() {
+  const song = PROG[songKey()] || {};
+  // Abzeichen an den Teil-Chips
+  document.querySelectorAll('#parts .pchip').forEach(b => {
+    b.querySelector('.lvl')?.remove();
+    const k = b.dataset.all ? 'all' : (S.parts[+b.dataset.p] ? 'p:' + S.parts[+b.dataset.p].type + ':' + S.parts[+b.dataset.p].t.toFixed(1) : '');
+    const l = level(song[k]);
+    if (l) { const i = document.createElement('span'); i.className = 'lvl l' + l; i.textContent = '★'.repeat(l); i.title = LVL[l]; b.appendChild(i); }
+  });
+  document.querySelectorAll('#pchords .pchip').forEach(b => {
+    b.querySelector('.lvl')?.remove();
+    const l = level(song['c:' + b.dataset.c]);
+    if (l) { const i = document.createElement('span'); i.className = 'lvl l' + l; i.textContent = '★'.repeat(l); b.appendChild(i); }
+  });
+  const keys = Object.keys(song).filter(k => !k.startsWith('_'));
+  if (!keys.length) { $('plist').innerHTML = '<small>Noch nichts geübt. Nach jedem Durchgang siehst du hier, was schon sitzt.</small>'; return; }
+  $('plist').innerHTML = keys.map(k => {
+    const r = song[k], l = level(r);
+    const q = Math.max(r.stepBest || 0, r.playBest || 0);
+    const parts = [`${r.runs}× geübt`];
+    if (r.playBest != null) parts.push(`Treffer ${Math.round(r.playBest * 100)} %`);
+    if (r.tempo) parts.push(`sauber bei ${Math.round(r.tempo * 100)} %`);
+    if (r.tempoRun) parts.push(`Trainer bis ${Math.round(r.tempoRun * 100)} %`);
+    return `<div class="prow"><b>${esc(partLabel(k))} ${l ? '<span title="' + LVL[l] + '">' + '★'.repeat(l) + '</span>' : ''}</b><span class="pbar" aria-label="${Math.round(q * 100)} Prozent sauber"><i style="width:${Math.round(q * 100)}%"></i></span><small>${esc(parts.join(' · '))}</small></div>`;
+  }).join('');
+}
+function progSummary(id, name, dur) {
+  const song = PROG[id] || PROG['t:' + name + '|' + Math.round(dur || 0)];
+  if (!song) return '';
+  const ks = Object.keys(song).filter(k => !k.startsWith('_'));
+  const clean = ks.filter(k => level(song[k]) >= 2).length;
+  return ks.length ? ` · ${clean} von ${ks.length} geübten Teilen sauber` : '';
+}
+
+// ---------- Mitspielen mit Live-Feedback ----------
+var P = { on: false, st: null, an: null, buf: null, fbuf: null, raf: 0, frames: [], onsets: [], ev: [], ei: 0, lat: 0, combo: 0, best: 0, res: null, lastF: 0, fStable: 0 };
+const JUDGE = { perfect: ['Perfekt!', '#5fd3b0'], good: ['Gut', '#9be37a'], early: ['Zu früh', '#ffd36b'], late: ['Zu spät', '#ffd36b'], wrong: ['Daneben', '#ff6a4a'], miss: ['Verpasst', '#9a8070'] };
+async function startPlay() {
+  if (L.on) stopLearn(); if (L.trainer) stopTrainer();
+  stopPlayback();
+  if (!canMic) { $('lSub').textContent = 'Mitspielen braucht das Mikrofon oder Interface. Das geht in der Homescreen-Version (GitHub Pages).'; return; }
+  const a = loopStart(), b = loopEnd();
+  P.ev = S.clusters.filter(c => c.t >= a - 0.01 && c.t < b && c.notes.some(n => n.s >= 0));
+  if (!P.ev.length) return;
+  S.clusters.forEach(c => delete c.judge);
+  P.ei = 0; P.frames = []; P.onsets = []; P.hopE = []; P.lastCT = 0; P.lastF = 0; P.combo = 0; P.best = 0; P.pkey = partKey();
+  P.res = { perfect: 0, good: 0, early: 0, late: 0, wrong: 0, miss: 0, dts: [] };
+  try {
+    const c = ctx(); if (c.state === 'suspended') await c.resume();
+    P.st = await getInput();
+    P.an = c.createAnalyser(); P.an.fftSize = 4096; P.an.smoothingTimeConstant = 0;
+    c.createMediaStreamSource(P.st).connect(P.an);
+    P.buf = new Float32Array(P.an.fftSize); P.fbuf = new Float32Array(P.an.frequencyBinCount);
+    const set = P.st.getAudioTracks()[0]?.getSettings?.() || {};
+    P.lat = (c.outputLatency || 0) + (c.baseLatency || 0) + (set.latency || 0.01);
+  } catch { $('lSub').textContent = 'Kein Zugriff auf Mikrofon oder Interface.'; return; }
+  P.on = true; P.started = false;
+  $('ppanel').hidden = false; $('ppanel').classList.remove('done');
+  enterFocus();
+  if (document.body.classList.contains('focus')) $('fright').insertBefore($('ppanel'), $('fright').querySelector('.learn'));
+  $('pStart').textContent = 'Mitspielen stoppen';
+  pHud(null);
+  $('pRes').hidden = true;
+  // Einzählen: 3 Klicks im aktuellen Tempo
+  seek(a);
+  const ac = ctx(), beat = 0.5 / rate;
+  for (let k = 0; k < 3; k++) { const o = ac.createOscillator(), g = ac.createGain(); o.frequency.value = k === 2 ? 1500 : 1000; g.gain.setValueAtTime(0.2, ac.currentTime + k * beat); g.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime + k * beat + 0.08); o.connect(g); g.connect(ac.destination); o.start(ac.currentTime + k * beat); o.stop(ac.currentTime + k * beat + 0.1); }
+  $('pBig').textContent = '3 · 2 · 1';
+  setTimeout(async () => { if (!P.on) return; await play(); P.started = true; pTick(); }, 3 * beat * 1000);
+}
+function stopPlay() {
+  P.on = false; cancelAnimationFrame(P.raf); P.raf = 0;
+  if (P.st) P.st.getTracks().forEach(t => t.stop()); P.st = null;
+  stopPlayback();
+  $('pStart').textContent = 'Mitspielen';
+  $('ppanel').hidden = true; $('learn').appendChild($('ppanel'));
+  if (!L.on && !L.trainer) exitFocus();
+  hwDirty = true;
+}
+function songNow() { return now() - (P.lat + 0.012) * rate; }
+function pTick() {
+  P.raf = requestAnimationFrame(pTick);
+  if (P.on && P.started && !playing) { finishPlay(); return; }
+  if (!P.on || !playing) return;
+  const sr = ctx().sampleRate;
+  P.an.getFloatTimeDomainData(P.buf);
+  let e = 0; for (let i = P.buf.length - 1024; i < P.buf.length; i++) e += P.buf[i] * P.buf[i];
+  const rms = Math.sqrt(e / 1024);
+  const ts = songNow();
+  const { f } = rms > 0.01 ? detectPitch(P.buf.subarray(P.buf.length - 2900), sr) : { f: 0 };
+  let ch = null;
+  if (rms > 0.01) {
+    P.an.getFloatFrequencyData(P.fbuf);
+    const binHz = sr / P.an.fftSize; ch = new Float32Array(12);
+    for (let m = 40; m <= 88; m++) { const k = Math.round(M.midiToHz(m) / binHz); let v = -200; for (let j = k - 1; j <= k + 1; j++) v = Math.max(v, P.fbuf[j] ?? -200); ch[m % 12] += 10 ** (v / 20); }
+  }
+  const m = f ? 12 * Math.log2(f / 440) + 69 : 0;
+  // Anschläge: neue Samples in 256er-Schritten, Energie der Ableitung (betont den Pick-Anschlag)
+  const ct = ctx().currentTime, nNew = Math.min(P.buf.length - 1, Math.max(0, Math.round((ct - (P.lastCT || ct)) * sr)));
+  P.lastCT = ct;
+  let onset = false;
+  const H = 256, hops = Math.floor(nNew / H);
+  for (let j = 0; j < hops; j++) {
+    const end = P.buf.length - (hops - 1 - j) * H; let he = 0;
+    for (let i = end - H; i < end; i++) { const d = P.buf[i] - P.buf[i - 1]; he += d * d; }
+    he = Math.sqrt(he / H);
+    const hist = P.hopE, ref = hist.length ? Math.min(...hist.slice(-3)) : 0, mean = hist.length ? hist.reduce((a, b) => a + b, 0) / hist.length : 0;
+    hist.push(he); if (hist.length > 8) hist.shift();
+    const lastOn = P.onsets[P.onsets.length - 1], tt = ts - ((hops - 1 - j) * H / sr) * rate;
+    if (he > 0.002 && he > ref * 1.9 && he > mean * 1.3 && (!lastOn || tt - lastOn.t > 0.07 * rate)) { P.onsets.push({ t: tt, used: false }); onset = true; }
+  }
+  const lastOn = P.onsets[P.onsets.length - 1];
+  // Tonwechsel ohne neuen Anschlag (Hammer-on, Pull-off, Slide) zählt auch als Einsatz
+  if (!onset && m && P.lastF && Math.abs(m - P.lastF) >= 0.8) { P.fStable++; if (P.fStable >= 2 && (!lastOn || ts - lastOn.t > 0.07 * rate)) { P.onsets.push({ t: ts - 0.03 * rate, used: false }); P.fStable = 0; } } else if (m) P.fStable = 0;
+  if (m) P.lastF = m;
+  P.frames.push({ t: ts, rms, m, ch });
+  if (P.frames.length > 400) P.frames.splice(0, 100);
+  if (P.onsets.length > 200) P.onsets.splice(0, 50);
+  $('pLevel').style.width = Math.min(100, rms * 900) + '%';
+  // fällige Ereignisse bewerten
+  while (P.ei < P.ev.length) {
+    const c = P.ev[P.ei], nx = P.ev[P.ei + 1], pv = P.ev[P.ei - 1];
+    const wR = Math.min(0.22 * rate, nx ? (nx.t - c.t) * 0.6 : 1), wL = Math.min(0.22 * rate, pv ? (c.t - pv.t) * 0.6 : 1);
+    if (ts < c.t + wR + 0.15 * rate) break;
+    judge(c, wL, wR); P.ei++;
+  }
+}
+function pitchOk(c, frames) {
+  const ns = c.notes.filter(n => n.s >= 0);
+  if (ns.length === 1) {
+    const tg = [ns[0].p, ns[0].p + (ns[0].bend || 0) * 2];
+    return frames.some(fr => fr.m && tg.some(x => [0, 12, -12].some(k => Math.abs(fr.m - x - k) < 0.6)));
+  }
+  const pcs = [...new Set(ns.map(n => n.p % 12))];
+  return frames.some(fr => { if (!fr.ch) return false; const tot = fr.ch.reduce((a, b) => a + b, 0) || 1; return pcs.filter(pc => fr.ch[pc] / tot > 0.08).length >= Math.ceil(pcs.length * 0.7); });
+}
+function judge(c, wL, wR) {
+  const cands = P.onsets.filter(o => !o.used && o.t >= c.t - wL && o.t <= c.t + wR);
+  let k, dt = null;
+  if (cands.length) {
+    const o = cands.reduce((a, b) => (Math.abs(b.t - c.t) < Math.abs(a.t - c.t) ? b : a));
+    const fr = P.frames.filter(x => x.t >= o.t - 0.01 && x.t <= o.t + 0.16 * rate);
+    if (pitchOk(c, fr)) {
+      o.used = true; dt = (o.t - c.t) / rate;
+      const a = Math.abs(dt);
+      k = a < 0.05 ? 'perfect' : a < 0.1 ? 'good' : dt < 0 ? 'early' : 'late';
+    } else k = 'wrong';
+  } else {
+    // gebundene Töne ohne hörbaren Anschlag: richtige Tonhöhe im Fenster reicht
+    // nur wenn der Ton vorher nicht schon klang (sonst würde ein liegender Ton alles treffen)
+    const fr = P.frames.filter(x => x.t >= c.t - wL && x.t <= c.t + wR);
+    const before = P.frames.filter(x => x.t >= c.t - wL - 0.15 * rate && x.t < c.t - wL);
+    k = fr.some(x => x.rms > 0.01) && pitchOk(c, fr) && !pitchOk(c, before) ? 'good' : 'miss';
+  }
+  P.res[k]++; if (dt != null) P.res.dts.push(dt);
+  c.judge = { k, at: performance.now(), dt };
+  const hitK = k !== 'wrong' && k !== 'miss';
+  P.combo = hitK ? P.combo + 1 : 0; P.best = Math.max(P.best, P.combo);
+  pHud(k, dt);
+  if (k === 'perfect') { const fb = $('fb'); fb.classList.remove('hitflash'); void fb.offsetWidth; fb.classList.add('hitflash'); }
+}
+function pStats() {
+  const r = P.res, tot = r.perfect + r.good + r.early + r.late + r.wrong + r.miss;
+  const hits = r.perfect + r.good + r.early + r.late;
+  const avg = r.dts.length ? r.dts.reduce((a, b) => a + b, 0) / r.dts.length : 0;
+  return { tot, hits, q: tot ? hits / tot : 0, tq: hits ? (r.perfect + r.good) / hits : 0, avg };
+}
+function pHud(k, dt) {
+  const st = pStats();
+  $('pQ').textContent = st.tot ? Math.round(st.q * 100) + ' %' : '–';
+  $('pCombo').textContent = P.combo > 1 ? `${P.combo}er-Serie` : '';
+  $('pCombo').classList.toggle('fire', P.combo >= 8);
+  if (!k) { $('pBig').textContent = 'Los gehts'; $('pBig').style.color = ''; $('pNeedle').style.left = '50%'; return; }
+  const [txt, col] = JUDGE[k];
+  const b = $('pBig'); b.textContent = txt; b.style.color = col; b.classList.remove('pop'); void b.offsetWidth; b.classList.add('pop');
+  if (dt != null) $('pNeedle').style.left = (50 + Math.max(-1, Math.min(1, dt / 0.2)) * 46) + '%';
+  if (P.combo && P.combo % 10 === 0) { const p = $('ppanel'); p.classList.remove('hit'); void p.offsetWidth; p.classList.add('hit'); }
+}
+function finishPlay() {
+  if (!P.on) return; P.started = false;
+  // restliche Ereignisse noch bewerten
+  while (P.ei < P.ev.length) { judge(P.ev[P.ei], 0.2 * rate, 0.2 * rate); P.ei++; }
+  stopPlayback(); cancelAnimationFrame(P.raf); P.raf = 0;
+  const st = pStats(), r = P.res;
+  $('ppanel').classList.add('done');
+  $('pBig').textContent = st.q >= 0.9 ? 'Stark gespielt!' : st.q >= 0.7 ? 'Gut dabei!' : 'Weiter üben!';
+  $('pBig').style.color = st.q >= 0.7 ? '#5fd3b0' : '#ffd36b';
+  const tend = Math.abs(st.avg) < 0.025 ? 'Dein Timing sitzt im Schnitt genau.' : `Du bist im Schnitt ${Math.round(Math.abs(st.avg) * 1000)} ms ${st.avg < 0 ? 'zu früh' : 'zu spät'}.`;
+  $('pRes').hidden = false;
+  $('pRes').innerHTML = `<b>${st.hits} von ${st.tot} getroffen (${Math.round(st.q * 100)} %)</b><span>Perfekt ${r.perfect} · Gut ${r.good} · Zu früh ${r.early} · Zu spät ${r.late} · Daneben ${r.wrong} · Verpasst ${r.miss}</span><span>Längste Serie: ${P.best} · Tempo ${Math.round(rate * 100)} % · ${tend}</span>`;
+  const q = st.q, tmp = rate;
+  record(P.pkey, rec => { rec.runs++; rec.playBest = Math.max(rec.playBest || 0, q); if (tmp >= 1) rec.playBestFull = Math.max(rec.playBestFull || 0, q); if (q >= 0.8) rec.tempo = Math.max(rec.tempo || 0, tmp); });
+  if (P.st) P.st.getTracks().forEach(t => t.stop()); P.st = null;
+  P.on = false; $('pStart').textContent = 'Mitspielen';
+}
+$('pStart').addEventListener('click', () => (P.on ? stopPlay() : startPlay()));
+$('pAgain').addEventListener('click', () => { $('ppanel').hidden = true; startPlay(); });
+$('pStop').addEventListener('click', stopPlay);
 
 // ---------- Datei laden ----------
 async function openFile(file) {
@@ -1382,7 +1743,7 @@ async function localSave(list) {
 function renderLib() {
   const box = $('lib');
   if (!lib.length) { box.innerHTML = '<div class="empty">Noch nichts gespeichert. Nach einer Analyse oben einen Namen eingeben und speichern.</div>'; return; }
-  box.innerHTML = lib.map(r => `<div class="item"><span class="nm">${esc(r.name)}<br><small>${esc(new Date(r.created).toLocaleDateString('de-DE'))} · ${esc(M.fmtTime(r.duration || 0))} · ${esc((r.chordNames || '').slice(0, 60))}</small></span>
+  box.innerHTML = lib.map(r => `<div class="item"><span class="nm">${esc(r.name)}<br><small>${esc(new Date(r.created).toLocaleDateString('de-DE'))} · ${esc(M.fmtTime(r.duration || 0))} · ${esc((r.chordNames || '').slice(0, 60))}${esc(progSummary(r.id, r.name, r.duration))}</small></span>
     <button data-open="${esc(r.id)}">Öffnen</button><button data-del="${esc(r.id)}" aria-label="${esc(r.name)} löschen">Löschen</button></div>`).join('');
 }
 async function refreshLib() {
@@ -1406,6 +1767,7 @@ $('save').addEventListener('click', async () => {
   try {
     if (db && uid) await db.doc('data/users/' + uid + '/' + id).set(rec);
     else { const l = (await localList()).filter(r => r.id !== id); l.unshift({ id, ...rec }); if (!(await localSave(l))) throw new Error('Speicher voll'); }
+    const oldK = songKey(); if (oldK !== id && PROG[oldK] && !PROG[id]) { PROG[id] = PROG[oldK]; saveProg(); }
     S.savedId = id;
     $('saveMsg').textContent = db && uid ? 'Gespeichert, auf all deinen Geräten verfügbar.' : 'Gespeichert auf diesem Gerät.';
     await refreshLib();

@@ -22,6 +22,7 @@
 --wood:#2b1b13;--wood2:#3a2519;--bone:#efe4d0;--acc:#e0452b;--acc2:light-dark(#b8321b,#ff7a5c)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Barlow,system-ui,sans-serif;overflow-x:clip}
 h1,h2,h3{font-family:"Barlow Condensed",Barlow,sans-serif;line-height:1.05;margin:0}
 h1{font-size:clamp(34px,6vw,50px)}h2{font-size:30px;margin-bottom:12px}
@@ -148,7 +149,7 @@ pre.tab .tl{color:var(--mute)}
 
 .pick{margin-top:12px;display:grid;gap:6px}
 .pick small{color:#b9a892;font-size:13px}
-.pchips{display:flex;gap:8px;overflow-x:auto;padding-bottom:4px}
+.pchips{display:flex;gap:8px;overflow-x:auto;padding:8px 6px 4px 0}
 .pchip{flex:none;min-height:44px;border-radius:12px;padding:4px 12px;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;line-height:1.15;background:#3b281d;border:1px solid #5a4030;color:var(--bone)}
 .pchip b{font:700 18px "Barlow Condensed",sans-serif}
 .pchip small{font-size:12px;color:#cbbba5}
@@ -200,6 +201,7 @@ body.focus #fleft,body.focus #fright{display:contents}
 body.focus .now{order:1}body.focus .grips{order:2}body.focus .fbstage{order:3}body.focus #lpanel{order:4}body.focus .hwhead{order:5}body.focus #hw{order:6}body.focus .player{order:7}body.focus .learn{order:8}
 body.focus .status{order:0}
 @media (orientation:landscape) and (max-height:560px){
+  body.focus .tip{position:fixed;top:auto;bottom:12px;left:auto;right:12px;max-width:min(340px,38vw);transform:none;z-index:30;animation:focusin .3s ease-out}body.focus .tip i{display:none}body.focus .tip.out{animation:none;opacity:0;transition:opacity .3s}
   body.focus .stage{padding-top:calc(12px + env(safe-area-inset-top))}
   body.focus .stage>.wrap{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:16px;align-items:start;max-width:none;padding-right:max(18px,env(safe-area-inset-right))}
   body.focus .status{grid-column:1/-1}
@@ -258,10 +260,86 @@ pre.tab .n.on{box-shadow:0 0 0 3px var(--acc),0 0 16px var(--acc)}
 .reveal{opacity:0;transform:translateY(24px);transition:opacity .6s,transform .6s}
 .reveal.in{opacity:1;transform:none}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}.reveal{opacity:1;transform:none}}
+
+/* Stimmgerät */
+.tuner{position:fixed;inset:0;z-index:65;background:radial-gradient(120% 80% at 50% 0%,#3a2519,#140c08 70%);color:var(--bone);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:calc(20px + env(safe-area-inset-top)) 18px calc(20px + env(safe-area-inset-bottom));animation:focusin .25s ease-out}
+.tuner[hidden]{display:none}
+.tuner .tx{position:absolute;top:calc(12px + env(safe-area-inset-top));right:14px;background:#2b1b13;color:var(--bone);border-color:#5a4030}
+.tuner h2{margin:0;font-size:26px;letter-spacing:.04em}
+.tgauge{width:min(92vw,440px);height:auto;overflow:visible}
+.tgauge .tick{stroke:#7a5c48;stroke-width:2}.tgauge .tick.mid{stroke:#5fd3b0;stroke-width:4}
+.tgauge .zone{fill:none;stroke:rgba(95,211,176,.25);stroke-width:26}
+.tgauge #tNeedle{transition:transform .12s ease-out;transform-origin:200px 210px}
+.tgauge .needle{stroke:#ff6a4a;stroke-width:5;stroke-linecap:round}
+.tuner.ok .tgauge .needle{stroke:#5fd3b0}
+.tnote{font:700 clamp(84px,24vw,140px)/.9 "Barlow Condensed",sans-serif;text-shadow:0 0 0 transparent;transition:color .2s,text-shadow .2s}
+.tnote sub{font-size:.3em;color:#cbbba5;vertical-align:baseline}
+.tuner.ok .tnote{color:#5fd3b0;text-shadow:0 0 28px rgba(95,211,176,.55)}
+.tinfo{min-height:26px;color:#e2d5c0;font-variant-numeric:tabular-nums;text-align:center}
+.tstrings{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
+.tstrings button{min-width:56px;flex-direction:column;gap:0;line-height:1.1;background:#2b1b13;color:var(--bone);border-color:#5a4030}
+.tstrings button small{font-size:11px;color:#cbbba5;font-weight:400}
+.tstrings button.near{border-color:#ffd36b;box-shadow:0 0 0 3px rgba(255,211,107,.3)}
+.tstrings button.good{background:#1f4a3d;border-color:#5fd3b0}
+.tstrings button.good small::after{content:" ✓"}
+.tmeter{width:min(80vw,320px);height:6px;border-radius:3px;background:#3b281d;overflow:hidden}.tmeter i{display:block;height:100%;width:0;background:#5fd3b0;transition:width .1s}
+@media (prefers-reduced-motion:reduce){.tgauge #tNeedle{transition:none}.tuner{animation:none}}
+/* A/B-Schleife */
+.abx{display:inline-flex;gap:6px;align-items:center}.abx button{min-width:44px;padding:0 10px}.abx small{color:#cbbba5;font-variant-numeric:tabular-nums}
+/* Fortschritt */
+.pchip{position:relative}
+.pchip .lvl{position:absolute;top:-7px;right:-6px;font-size:11px;line-height:1;padding:3px 5px;border-radius:8px;background:#1f4a3d;color:#bff3e2;border:1px solid #5fd3b0;letter-spacing:-1px}
+.pchip .lvl.l1{background:#4a3a1f;border-color:#ffd36b;color:#ffe9b0}
+.prog{margin-top:10px;display:grid;gap:6px}
+.prog[hidden]{display:none}
+.prow{display:grid;grid-template-columns:minmax(80px,auto) 1fr;gap:10px;align-items:center;font-size:14px;color:#e2d5c0}
+.prow b{font:700 16px "Barlow Condensed",sans-serif;color:var(--bone)}
+.pbar{height:10px;border-radius:5px;background:#3b281d;overflow:hidden;position:relative}
+.pbar i{position:absolute;inset:0 auto 0 0;background:linear-gradient(90deg,#ffd36b,#5fd3b0);border-radius:5px;transition:width .8s cubic-bezier(.2,.8,.2,1)}
+.prow small{color:#cbbba5;font-variant-numeric:tabular-nums;grid-column:1/-1;margin-top:-4px}
+.lvlup{position:fixed;left:50%;top:22%;z-index:70;transform:translate(-50%,0);background:#1f4a3d;color:#e9fff7;border:2px solid #5fd3b0;border-radius:16px;padding:12px 20px;font:700 22px "Barlow Condensed",sans-serif;box-shadow:0 10px 40px rgba(0,0,0,.5);animation:lvlup 2.6s ease-out forwards;pointer-events:none;text-align:center}
+.lvlup small{display:block;font:400 14px Barlow,sans-serif;color:#bff3e2}
+@keyframes lvlup{0%{opacity:0;transform:translate(-50%,20px) scale(.6)}12%{opacity:1;transform:translate(-50%,0) scale(1.08)}20%{transform:translate(-50%,0) scale(1)}80%{opacity:1}100%{opacity:0;transform:translate(-50%,-30px)}}
+@media (prefers-reduced-motion:reduce){.lvlup{animation:none;opacity:1}}
+
+/* Mitspielen */
+.phud{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.pbig{font:700 clamp(34px,9vw,52px)/1 "Barlow Condensed",sans-serif;color:var(--bone)}
+.pbig.pop{animation:ppop .35s cubic-bezier(.2,1.6,.4,1)}
+@keyframes ppop{from{transform:scale(1.35)}to{transform:scale(1)}}
+.pside{display:flex;flex-direction:column;align-items:flex-end;line-height:1.1}
+.pq{font:700 32px "Barlow Condensed",sans-serif;color:#5fd3b0;font-variant-numeric:tabular-nums}
+.pside small{color:#cbbba5}
+.pcombo{font:700 18px "Barlow Condensed",sans-serif;color:#ffd36b;min-height:20px}
+.pcombo.fire{color:#ff8a3a;text-shadow:0 0 12px rgba(255,120,40,.8);animation:wig .15s infinite alternate}
+.ptime{display:flex;align-items:center;gap:8px;margin:10px 0 6px;font-size:12px;color:#cbbba5}
+.ptrack{position:relative;flex:1;height:14px;border-radius:7px;background:linear-gradient(90deg,#5a3a1f,#1f4a3d 40%,#1f4a3d 60%,#5a3a1f)}
+.ptrack .pmid{position:absolute;left:50%;top:-3px;bottom:-3px;width:2px;background:#5fd3b0}
+.ptrack .pneedle{position:absolute;left:50%;top:-4px;width:6px;height:22px;margin-left:-3px;border-radius:3px;background:#efe4d0;box-shadow:0 0 8px rgba(255,255,255,.6);transition:left .18s ease-out}
+.phint{display:block;color:#a8977f;margin-top:6px}
+.pres{display:grid;gap:4px;margin-top:10px;color:#e2d5c0}.pres b{font:700 22px "Barlow Condensed",sans-serif;color:var(--bone)}
+.ppanel.done .pres{animation:bendin .4s ease-out}
+body.focus #ppanel{order:4;margin:12px 0}
+@media (prefers-reduced-motion:reduce){.pbig.pop,.pcombo.fire{animation:none}.ptrack .pneedle{transition:none}}
 </style>
 </head>
 <body>
 <div class="stage" id="top">
+  <div class="tuner" id="tuner" hidden role="dialog" aria-modal="true" aria-labelledby="tTitle">
+    <button class="tx" id="tClose" aria-label="Stimmgerät schließen">✕ Schließen</button>
+    <h2 id="tTitle">Stimmgerät</h2>
+    <svg class="tgauge" viewBox="0 0 400 230" aria-hidden="true">
+      <path class="zone" d="M187 30 A180 180 0 0 1 213 30"/>
+      <g id="tTicks"></g>
+      <g id="tNeedle"><line class="needle" x1="200" y1="210" x2="200" y2="44"/><circle cx="200" cy="210" r="11" fill="#e0452b"/></g>
+      <text x="22" y="226" fill="#cbbba5" font-size="15">zu tief</text><text x="378" y="226" fill="#cbbba5" font-size="15" text-anchor="end">zu hoch</text>
+    </svg>
+    <div class="tnote" id="tNote" aria-live="polite">–</div>
+    <div class="tinfo" id="tInfo">Schlag eine Saite an.</div>
+    <div class="tmeter" aria-hidden="true"><i id="tLevel"></i></div>
+    <div class="tstrings" id="tStrings"></div>
+    <small class="tinfo" id="tSrc"></small>
+  </div>
   <button class="focusx" id="focusExit" hidden aria-label="Lernansicht verlassen">✕ Verlassen</button>
   <div class="strings" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div>
   <div class="wrap">
@@ -274,6 +352,7 @@ pre.tab .n.on{box-shadow:0 0 0 3px var(--acc),0 0 16px var(--acc)}
         <label class="btn pri" for="file">Song hochladen<input type="file" id="file" accept="audio/*,video/*,.mp3,.wav,.m4a,.aac,.ogg,.flac"></label>
         <button id="rec" hidden>● Aufnehmen</button>
         <button id="demo">Beispiel-Riff</button>
+        <button id="tunerBtn">Stimmgerät</button>
       </div>
     </div>
     <details class="opts">
@@ -310,8 +389,9 @@ pre.tab .n.on{box-shadow:0 0 0 3px var(--acc),0 0 16px var(--acc)}
       <button class="pri" id="play" disabled aria-label="Abspielen">▶ Abspielen</button>
       <span class="time" id="time">0:00 / 0:00</span>
       <input type="range" id="seek" min="0" max="1" step="0.01" value="0" aria-label="Position">
-      <label>Tempo <select id="speed"><option value="1">100 %</option><option value="0.9">90 %</option><option value="0.8">80 %</option><option value="0.7">70 %</option><option value="0.6">60 %</option><option value="0.5">50 %</option></select></label>
+      <label>Tempo <select id="speed"><option value="1">100 %</option><option value="0.9">90 %</option><option value="0.8">80 %</option><option value="0.7">70 %</option><option value="0.6">60 %</option><option value="0.5">50 %</option><option value="0.4">40 %</option></select></label>
       <label><input type="checkbox" id="loop"> Abschnitt wiederholen</label>
+      <span class="abx"><button id="setA" aria-label="Schleifen-Anfang hier setzen">A</button><button id="setB" aria-label="Schleifen-Ende hier setzen">B</button><small id="abTxt"></small></span>
       <label><input type="checkbox" id="synth"> Erkannte Töne hören</label>
       <label id="origWrap"><input type="checkbox" id="orig" checked> Original hören</label>
       <label><input type="checkbox" id="tips" checked> Tipps zeigen</label>
@@ -323,6 +403,8 @@ pre.tab .n.on{box-shadow:0 0 0 3px var(--acc),0 0 16px var(--acc)}
         <button id="lStart" disabled>Schritt für Schritt üben</button>
         <button id="gStart" disabled>Griffe üben</button>
         <button id="tStart" disabled>Tempo-Trainer</button>
+        <button id="pStart" disabled>Mitspielen</button>
+        <button id="tunerBtn2">Stimmen</button>
         <span class="lsub" id="lSub">Übt den gewählten Teil oder den ganzen Song.</span>
       </div>
       <div class="pick" id="pick" hidden>
@@ -330,6 +412,19 @@ pre.tab .n.on{box-shadow:0 0 0 3px var(--acc),0 0 16px var(--acc)}
         <div class="pchips" id="parts"></div>
         <small>Oder einen einzelnen Akkord greifen lernen:</small>
         <div class="pchips" id="pchords"></div>
+        <small>Dein Fortschritt bei diesem Song:</small>
+        <div class="prog" id="plist"></div>
+      </div>
+      <div class="lpanel ppanel" id="ppanel" hidden>
+        <div class="phud">
+          <div class="pbig" id="pBig" aria-live="polite">Los gehts</div>
+          <div class="pside"><span class="pq" id="pQ">–</span><small>Trefferquote</small><span class="pcombo" id="pCombo"></span></div>
+        </div>
+        <div class="ptime" aria-hidden="true"><span>zu früh</span><div class="ptrack"><i class="pmid"></i><i class="pneedle" id="pNeedle"></i></div><span>zu spät</span></div>
+        <span class="lmeter" aria-hidden="true"><i id="pLevel"></i></span>
+        <small class="phint">Am besten mit Kopfhörern oder Audio-Interface, sonst hört das Mikro auch den Song mit.</small>
+        <div class="pres" id="pRes" hidden></div>
+        <div class="lbtns"><button class="pri" id="pAgain">Nochmal</button><button id="pStop">Beenden</button></div>
       </div>
       <div class="lpanel" id="lpanel" hidden>
         <div class="lstat">
