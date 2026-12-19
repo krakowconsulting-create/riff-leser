@@ -1,0 +1,732 @@
+import { BasicPitch } from './bp/inference.js';
+import { outputToNotesPoly, addPitchBendsToNoteEvents, noteFramesToTime } from './bp/toMidi.js';
+import * as M from './music.js';
+
+{
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const SR = 22050;
+window.__riff = null;
+
+// ---------- Zustand ----------
+const S = {
+  notes: [], clusters: [], chords: [], tab: null, duration: 0,
+  tuning: 'standard', title: '', file: null, audioUrl: null, decoded: null, savedId: null,
+};
+
+// ---------- Einstellungen ----------
+const tunSel = $('tuning');
+tunSel.innerHTML = Object.entries(M.TUNINGS).map(([k, v]) => `<option value="${k}">${esc(v.name)}</option>`).join('');
+
+function setStatus(on, text, p) {
+  $('status').classList.toggle('on', on);
+  if (text != null) $('msg').textContent = text;
+  if (p != null) $('prog').style.width = Math.round(p * 100) + '%';
+}
+
+// ---------- Modell ----------
+async function loadModel() {
+  const base = new URL('./model/', import.meta.url).href;
+  const [m, w] = await Promise.all([fetch(base + 'model.json').then(r => r.json()), fetch(base + 'weights.json').then(r => r.json())]);
+  const bin = atob(w.b64), bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return tf.loadGraphModel(tf.io.fromMemory({
+    modelTopology: m.modelTopology, format: m.format, generatedBy: m.generatedBy, convertedBy: m.convertedBy,
+    signature: m.signature, weightSpecs: m.weightsManifest[0].weights, weightData: bytes.buffer,
+  }));
+}
+let bp = null;
+function model() {
+  if (!globalThis.tf) throw new Error('TensorFlow konnte nicht geladen werden.');
+  if (!bp) bp = new BasicPitch(loadModel());
+  return bp;
+}
+
+// ---------- Audio laden und umrechnen ----------
+async function decode(arrayBuf) {
+  const C = window.AudioContext || window.webkitAudioContext;
+  const ctx = new C();
+  try { return await ctx.decodeAudioData(arrayBuf); } finally { ctx.close?.(); }
+}
+
+async function resample(buf, from, to, focus) {
+  const start = Math.max(0, Math.min(from, buf.duration));
+  const end = Math.max(start + 0.5, Math.min(to || buf.duration, buf.duration));
+  const len = Math.ceil((end - start) * SR);
+  const off = new OfflineAudioContext(1, len, SR);
+  const src = off.createBufferSource();
+  src.buffer = buf;
+  let node = src;
+  if (focus) {
+    const hp = off.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 70;
+    const lp = off.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 5000;
+    node.connect(hp); hp.connect(lp); node = lp;
+  }
+  node.connect(off.destination);
+  src.start(0, start, end - start);
+  const r = await off.startRendering();
+  return { samples: r.getChannelData(0), offset: start };
+}
+
+
+// ---------- Gitarre aus dem Mix isolieren (HT-Demucs 6 Stems, onnxruntime-web) ----------
+// Nur in der eigenständigen Web-App verfügbar (im Claude-Artifact blockiert die Seite externe Downloads).
+const canIsolate = !window.claude;
+const DEMUCS_URL = 'https://huggingface.co/StemSplitio/htdemucs-6s-onnx/resolve/main/htdemucs_6s_fp16weights.onnx';
+const DM_SR = 44100, DM_N = 343980, DM_OVER = Math.floor(DM_N / 4), DM_STRIDE = DM_N - DM_OVER, GUITAR_ROW = 4;
+let ortSession = null;
+function loadScript(src) {
+  return new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('Konnte ' + src + ' nicht laden')); document.head.appendChild(s); });
+}
+async function demucs() {
+  if (ortSession) return ortSession;
+  if (!window.ort) await loadScript('lib/ort/ort.wasm.min.js');
+  ort.env.wasm.wasmPaths = new URL('./lib/ort/', location.href).href;
+  ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(navigator.hardwareConcurrency || 2, 4) : 1;
+  // Modell laden, mit Fortschritt; der Service Worker hebt es danach offline auf
+  const resp = await fetch(DEMUCS_URL);
+  if (!resp.ok) throw new Error('Gitarren-Modell nicht erreichbar (' + resp.status + ')');
+  const total = +resp.headers.get('content-length') || 136e6;
+  const reader = resp.body.getReader(), parts = []; let got = 0;
+  for (;;) {
+    const { done, value } = await reader.read(); if (done) break;
+    parts.push(value); got += value.length;
+    setStatus(true, `Gitarren-Modell wird geladen (nur beim ersten Mal) … ${Math.round(got / 1e6)} von ${Math.round(total / 1e6)} MB`, 0.02 + 0.2 * Math.min(1, got / total));
+  }
+  const bytes = new Uint8Array(got); let o = 0; for (const p of parts) { bytes.set(p, o); o += p.length; }
+  parts.length = 0;
+  setStatus(true, 'Gitarren-Modell wird gestartet …', 0.22);
+  ortSession = await ort.InferenceSession.create(bytes, { executionProviders: ['wasm'], graphOptimizationLevel: 'all' });
+  return ortSession;
+}
+async function isolateGuitar(buf, from, to) {
+  const sess = await demucs();
+  const start = Math.max(0, Math.min(from, buf.duration));
+  const end = Math.max(start + 0.5, Math.min(to || buf.duration, buf.duration));
+  const len = Math.ceil((end - start) * DM_SR);
+  const off = new OfflineAudioContext(2, len, DM_SR);
+  const src = off.createBufferSource(); src.buffer = buf; src.connect(off.destination); src.start(0, start, end - start);
+  const st = await off.startRendering();
+  const mix = [st.getChannelData(0), st.getChannelData(st.numberOfChannels > 1 ? 1 : 0)];
+  const out = new Float32Array(len), weight = new Float32Array(len);
+  const win = new Float32Array(DM_N).fill(1);
+  for (let i = 0; i < DM_OVER; i++) { const v = i / DM_OVER; win[i] = v; win[DM_N - 1 - i] = v; }
+  const chunk = new Float32Array(2 * DM_N);
+  const n = Math.max(1, Math.ceil(len / DM_STRIDE));
+  const t0 = performance.now();
+  for (let i = 0; i < n; i++) {
+    const a = i * DM_STRIDE, b = Math.min(a + DM_N, len);
+    if (a >= len) break;
+    const left = i ? Math.round((performance.now() - t0) / i * (n - i) / 1000) : null;
+    setStatus(true, `Gitarre wird herausgefiltert … Teil ${i + 1} von ${n}${left != null ? `, noch ca. ${M.fmtTime(left)}` : ''}`, 0.25 + 0.45 * i / n);
+    await new Promise(r => setTimeout(r, 0));
+    chunk.fill(0);
+    for (let c = 0; c < 2; c++) chunk.subarray(c * DM_N, c * DM_N + (b - a)).set(mix[c].subarray(a, b));
+    const res = await sess.run({ mix: new ort.Tensor('float32', chunk, [1, 2, DM_N]) });
+    const stems = res.stems.data, base = GUITAR_ROW * 2 * DM_N;
+    for (let s = 0; s < b - a; s++) {
+      const w = (a === 0 && s < DM_OVER) ? 1 : (b === len && s > b - a - DM_OVER ? 1 : win[s]);
+      out[a + s] += (stems[base + s] + stems[base + DM_N + s]) * 0.5 * w;
+      weight[a + s] += w;
+    }
+    res.stems.dispose?.();
+  }
+  for (let s = 0; s < len; s++) out[s] /= Math.max(weight[s], 1e-8);
+  const ab = new AudioBuffer({ length: len, numberOfChannels: 1, sampleRate: DM_SR });
+  ab.copyToChannel(out, 0);
+  S.guitarBlob = wavBlob(out, DM_SR); S.guitarOffset = start;
+  $('guitarOnly').disabled = false;
+  return ab;
+}
+if (canIsolate) { $('isoWrap').hidden = false; $('guitarWrap').hidden = false; }
+
+// ---------- Analyse ----------
+async function analyze() {
+  if (!S.decoded) return;
+  stopPlayback();
+  $('rerun').disabled = true; $('demo').disabled = true;
+  setStatus(true, 'Modell wird geladen …', 0.02);
+  try {
+    const from = parseFloat($('from').value) || 0;
+    const to = parseFloat($('to').value) || 0;
+    let src = S.decoded, f0 = from, t0 = to, shift = 0;
+    if (canIsolate && $('isolate').checked) {
+      src = await isolateGuitar(S.decoded, from, to);
+      shift = Math.max(0, Math.min(from, S.decoded.duration)); f0 = 0; t0 = 0;
+    }
+    const r0 = await resample(src, f0, t0, $('focus').checked);
+    const samples = r0.samples, offset = r0.offset + shift;
+    const m = model();
+    const frames = [], onsets = [], contours = [];
+    const secs = samples.length / SR;
+    await m.evaluateModel(samples, (f, o, c) => { frames.push(...f); onsets.push(...o); contours.push(...c); },
+      p => setStatus(true, `Töne werden erkannt … ${Math.round(p * 100)} % von ${M.fmtTime(secs)}`, 0.05 + p * 0.9));
+    const sens = +$('sens').value / 100;
+    const onsetT = 0.65 - sens * 0.35, frameT = 0.38 - sens * 0.16;
+    const raw = noteFramesToTime(addPitchBendsToNoteEvents(contours,
+      outputToNotesPoly(frames, onsets, onsetT, frameT, 9, true, 1400, 75)));
+    const notes = raw.map(n => ({
+      t: +(n.startTimeSeconds + offset).toFixed(3), d: +n.durationSeconds.toFixed(3), p: n.pitchMidi,
+      a: +n.amplitude.toFixed(2), bend: n.pitchBends && Math.max(...n.pitchBends) >= 2 ? 1 : 0,
+    })).filter(n => n.d > 0.05);
+    S.savedId = null;
+    loadResult({ notes, duration: S.decoded.duration, tuning: tunSel.value, title: S.title });
+    setStatus(true, `${notes.length} Töne erkannt.`, 1);
+    setTimeout(() => setStatus(false), 2500);
+  } catch (e) {
+    console.error(e);
+    setStatus(true, 'Analyse fehlgeschlagen: ' + (e.message || e), 0);
+  } finally {
+    $('rerun').disabled = false; $('demo').disabled = false;
+  }
+}
+
+function loadResult({ notes, duration, tuning, title }) {
+  window.__riff = S;
+  S.notes = notes; S.duration = duration; S.tuning = tuning in M.TUNINGS ? tuning : 'standard'; S.title = title || '';
+  tunSel.value = S.tuning;
+  const open = M.TUNINGS[S.tuning].open;
+  S.clusters = M.assignTab(M.clusterNotes(notes), open);
+  S.clusters.forEach(c => c.notes.forEach(n => { n.bend = n.bend || 0; }));
+  S.chords = M.detectChords(notes, duration);
+  $('nowTitle').textContent = S.title;
+  $('seek').max = duration; $('seek').value = 0;
+  $('play').disabled = !notes.length; $('copy').disabled = !notes.length; $('save').disabled = !notes.length;
+  if (!$('rname').value && S.title) $('rname').value = S.title;
+  drawFretboard(); renderChords(); renderTab();
+  curCluster = -2; curChord = -2;
+  update(true);
+}
+
+// ---------- Griffbrett ----------
+const FB = { W: 1000, H: 190, nut: 46, frets: 15, top: 22, bot: 168 };
+const fx = f => {
+  const L = FB.W - FB.nut - 14, k = 1 - 2 ** (-FB.frets / 12);
+  return FB.nut + L * (1 - 2 ** (-f / 12)) / k;
+};
+const sy = s => FB.bot - (s * (FB.bot - FB.top)) / 5; // Saite 0 (tief) unten, hohe e oben
+function drawFretboard() {
+  const open = M.TUNINGS[S.tuning].open, labs = M.stringLabels(open);
+  const maxF = Math.max(15, ...S.notes.map(n => n.f || 0));
+  FB.frets = Math.min(22, maxF);
+  let s = `<rect x="0" y="0" width="${FB.W}" height="${FB.H}" fill="#3a2519"/>`;
+  s += `<rect x="${FB.nut}" y="${FB.top - 10}" width="${FB.W - FB.nut}" height="${FB.bot - FB.top + 20}" fill="#24160f"/>`;
+  for (const f of [3, 5, 7, 9, 15, 17, 19, 21]) if (f <= FB.frets) s += `<circle cx="${(fx(f) + fx(f - 1)) / 2}" cy="${(FB.top + FB.bot) / 2}" r="7" fill="#d9ccb5" opacity=".55"/>`;
+  if (FB.frets >= 12) for (const y of [0.3, 0.7]) s += `<circle cx="${(fx(12) + fx(11)) / 2}" cy="${FB.top + (FB.bot - FB.top) * y}" r="7" fill="#d9ccb5" opacity=".55"/>`;
+  s += `<rect x="${FB.nut - 6}" y="${FB.top - 10}" width="7" height="${FB.bot - FB.top + 20}" fill="#efe4d0"/>`;
+  for (let f = 1; f <= FB.frets; f++) {
+    s += `<line x1="${fx(f)}" x2="${fx(f)}" y1="${FB.top - 10}" y2="${FB.bot + 10}" stroke="#b9b2a6" stroke-width="3"/>`;
+    s += `<text x="${(fx(f) + fx(f - 1)) / 2}" y="${FB.H - 3}" fill="#a89580" font-size="12" text-anchor="middle" font-family="Barlow">${f}</text>`;
+  }
+  for (let i = 0; i < 6; i++) {
+    s += `<line x1="${FB.nut - 2}" x2="${FB.W}" y1="${sy(i)}" y2="${sy(i)}" stroke="#d8c39a" stroke-width="${3.2 - i * 0.45}"/>`;
+    s += `<text x="16" y="${sy(i) + 5}" fill="#efe4d0" font-size="16" font-weight="600" text-anchor="middle" font-family="Barlow">${esc(labs[i])}</text>`;
+  }
+  s += `<g id="fbNext"></g><g id="fbDots"></g>`;
+  $('fb').innerHTML = s;
+}
+const dotX = f => (f === 0 ? FB.nut - 20 : (fx(f) + fx(f - 1)) / 2);
+function drawDots(c, next) {
+  const dots = c ? c.notes.filter(n => n.s >= 0).map(n =>
+    `<circle cx="${dotX(n.f)}" cy="${sy(n.s)}" r="13" fill="#e0452b" stroke="#fff" stroke-width="2"/>` +
+    `<text x="${dotX(n.f)}" y="${sy(n.s) + 5}" fill="#fff" font-size="13" font-weight="700" text-anchor="middle" font-family="Barlow">${esc(M.noteName(n.p))}</text>`).join('') : '';
+  const nx = next ? next.notes.filter(n => n.s >= 0).map(n =>
+    `<circle cx="${dotX(n.f)}" cy="${sy(n.s)}" r="12" fill="none" stroke="#efe4d0" stroke-width="2" stroke-dasharray="4 3" opacity=".7"/>`).join('') : '';
+  $('fbDots').innerHTML = dots; $('fbNext').innerHTML = nx;
+}
+
+// ---------- Akkorde ----------
+function diagram(shape) {
+  const W = 110, H = 130, x0 = 18, y0 = 26, dx = 15, dy = 20;
+  const fr = shape.frets, fretted = fr.filter(f => f > 0);
+  const maxF = fretted.length ? Math.max(...fretted) : 0;
+  const minF = fretted.length ? Math.min(...fretted) : 1;
+  const base = maxF <= 4 ? 1 : minF;
+  let s = `<svg viewBox="0 0 ${W} ${H}" aria-hidden="true">`;
+  const ink = 'currentColor';
+  s += base === 1 ? `<rect x="${x0}" y="${y0 - 4}" width="${dx * 5}" height="4" fill="${ink}"/>`
+    : `<text x="${x0 - 6}" y="${y0 + dy * 0.7}" font-size="12" text-anchor="end" fill="${ink}">${base}</text>`;
+  for (let i = 0; i <= 4; i++) s += `<line x1="${x0}" x2="${x0 + dx * 5}" y1="${y0 + i * dy}" y2="${y0 + i * dy}" stroke="${ink}" opacity=".5"/>`;
+  for (let i = 0; i < 6; i++) s += `<line x1="${x0 + i * dx}" x2="${x0 + i * dx}" y1="${y0}" y2="${y0 + 4 * dy}" stroke="${ink}" opacity=".7"/>`;
+  // Barré
+  const barre = shape.fingers.filter(f => f === 1).length > 1;
+  if (barre) {
+    const ss = fr.map((f, i) => (shape.fingers[i] === 1 ? i : -1)).filter(i => i >= 0);
+    const f = fr[ss[0]];
+    s += `<rect x="${x0 + ss[0] * dx - 6}" y="${y0 + (f - base + 0.5) * dy - 6}" width="${(ss[ss.length - 1] - ss[0]) * dx + 12}" height="12" rx="6" fill="#e0452b"/>`;
+  }
+  fr.forEach((f, i) => {
+    const x = x0 + i * dx;
+    if (f < 0) s += `<text x="${x}" y="${y0 - 9}" font-size="12" text-anchor="middle" fill="${ink}">×</text>`;
+    else if (f === 0) s += `<circle cx="${x}" cy="${y0 - 13}" r="4" fill="none" stroke="${ink}"/>`;
+    else {
+      const y = y0 + (f - base + 0.5) * dy;
+      s += `<circle cx="${x}" cy="${y}" r="7" fill="#e0452b"/>`;
+      if (shape.fingers[i]) s += `<text x="${x}" y="${y + 4}" font-size="10" font-weight="700" text-anchor="middle" fill="#fff">${shape.fingers[i]}</text>`;
+    }
+  });
+  return s + '</svg>';
+}
+
+function renderChords() {
+  const open = M.TUNINGS[S.tuning].open;
+  if (!S.chords.length) {
+    $('chips').innerHTML = '<div class="empty">Keine klaren Akkorde erkannt. Das ist bei Riffs und Solos aus Einzeltönen normal.</div>';
+    $('shapes').innerHTML = ''; return;
+  }
+  $('chips').innerHTML = S.chords.map((c, i) =>
+    `<button class="chip" data-i="${i}" data-t="${c.t}"><b>${esc(c.name)}</b><small>${M.fmtTime(c.t)}</small></button>`).join('');
+  const seen = [...new Map(S.chords.map(c => [c.name, c])).values()];
+  $('shapes').innerHTML = seen.map(c => {
+    const sh = M.chordShape(c.name, c.root, c.type, open);
+    return `<div class="shape" data-name="${esc(c.name)}"><h3>${esc(c.name)}</h3>${sh ? diagram(sh) : '<p class="muted">kein Griff</p>'}</div>`;
+  }).join('');
+}
+
+// ---------- Tabulatur ----------
+let charW = 9;
+function measure() {
+  const span = document.createElement('span');
+  span.textContent = '-'.repeat(50);
+  span.style.visibility = 'hidden';
+  $('tab').appendChild(span);
+  charW = span.getBoundingClientRect().width / 50 || 9;
+  span.remove();
+}
+function renderTab() {
+  const pre = $('tab');
+  if (!S.clusters.length) { pre.textContent = 'Keine Töne erkannt.'; S.tab = null; return; }
+  measure();
+  const width = Math.max(40, Math.floor((pre.clientWidth - 30) / charW));
+  const open = M.TUNINGS[S.tuning].open;
+  S.tab = M.buildTab(S.clusters, open, width);
+  const { lines, labs, lw } = S.tab;
+  pre.innerHTML = lines.map(l => {
+    const rows = [`<span class="tl">${' '.repeat(lw + 1)}${M.fmtTime(l.t)}</span>`];
+    for (let s = 5; s >= 0; s--) {
+      let r = esc(labs[s].padEnd(lw)) + '|';
+      for (const c of l.cols) {
+        if (c.bar) r += '|';
+        r += '-'.repeat(c.gap);
+        const cell = c.cells[s];
+        r += cell ? `<span class="n" data-i="${c.i}">${cell}</span>${'-'.repeat(c.w - cell.length)}` : '-'.repeat(c.w);
+      }
+      rows.push(r + '--|');
+    }
+    return rows.join('\n');
+  }).join('\n\n');
+  tabSpans = new Map();
+  pre.querySelectorAll('.n').forEach(el => {
+    const i = +el.dataset.i;
+    if (!tabSpans.has(i)) tabSpans.set(i, []);
+    tabSpans.get(i).push(el);
+  });
+}
+let tabSpans = new Map();
+
+// ---------- Wiedergabe ----------
+const audio = new Audio();
+audio.preload = 'auto';
+audio.preservesPitch = true; audio.webkitPreservesPitch = true;
+let audioOffset = 0, actx = null, playing = false, clockStart = 0, posStart = 0, rate = 1, nextNote = 0, voices = [];
+const hasAudio = () => !!S.audioUrl;
+function ctx() {
+  if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)();
+  return actx;
+}
+function now() {
+  if (hasAudio()) return audio.currentTime + audioOffset;
+  return playing ? posStart + (ctx().currentTime - clockStart) * rate : posStart;
+}
+function synthOn() { return !hasAudio() || $('synth').checked; }
+function pluck(n, when) {
+  const c = ctx(), dur = Math.min(2.5, Math.max(0.15, n.d / rate));
+  const f = M.midiToHz(n.p);
+  const o1 = c.createOscillator(), o2 = c.createOscillator(), lp = c.createBiquadFilter(), g = c.createGain();
+  o1.type = 'sawtooth'; o2.type = 'triangle'; o1.frequency.value = f; o2.frequency.value = f * 1.002;
+  lp.type = 'lowpass'; lp.frequency.setValueAtTime(Math.min(8000, f * 8), when); lp.frequency.exponentialRampToValueAtTime(Math.max(200, f * 1.5), when + dur);
+  const v = 0.12 * (0.5 + n.a);
+  g.gain.setValueAtTime(0.0001, when); g.gain.exponentialRampToValueAtTime(v, when + 0.005);
+  g.gain.exponentialRampToValueAtTime(0.0001, when + dur + 0.25);
+  o1.connect(lp); o2.connect(lp); lp.connect(g); g.connect(c.destination);
+  o1.start(when); o2.start(when); o1.stop(when + dur + 0.3); o2.stop(when + dur + 0.3);
+  voices.push(o1, o2);
+  o1.onended = () => { voices = voices.filter(x => x !== o1 && x !== o2); };
+}
+function silence() { voices.forEach(v => { try { v.stop(); } catch {} }); voices = []; }
+function resetPtr(t) {
+  silence();
+  nextNote = S.notes.findIndex(n => n.t >= t - 0.01);
+  if (nextNote < 0) nextNote = S.notes.length;
+}
+function schedule() {
+  if (!playing || !synthOn()) return;
+  const t = now(), c = ctx();
+  while (nextNote < S.notes.length && S.notes[nextNote].t < t + 0.15 * rate) {
+    const n = S.notes[nextNote++];
+    if (n.t >= t - 0.05) pluck(n, c.currentTime + Math.max(0, (n.t - t) / rate));
+  }
+}
+async function play() {
+  if (!S.notes.length) return;
+  const c = ctx(); if (c.state === 'suspended') await c.resume();
+  const t0 = now() >= loopEnd() - 0.05 ? loopStart() : now();
+  if (hasAudio()) {
+    audio.currentTime = Math.max(0, t0 - audioOffset); audio.playbackRate = rate; audio.muted = !$('orig').checked;
+    try { await audio.play(); } catch (e) { console.error(e); return; }
+  } else { posStart = t0; clockStart = c.currentTime; }
+  playing = true; resetPtr(t0);
+  $('play').textContent = '❚❚ Pause'; $('play').setAttribute('aria-label', 'Pause');
+}
+function stopPlayback() {
+  if (hasAudio()) audio.pause(); else posStart = now();
+  playing = false; silence();
+  $('play').textContent = '▶ Abspielen'; $('play').setAttribute('aria-label', 'Abspielen');
+}
+function seek(t) {
+  t = Math.max(0, Math.min(S.duration, t));
+  if (hasAudio()) audio.currentTime = Math.max(0, t - audioOffset);
+  else { posStart = t; clockStart = actx ? actx.currentTime : 0; }
+  resetPtr(t); update(true);
+}
+const loopStart = () => (parseFloat($('from').value) || 0);
+const loopEnd = () => Math.min(S.duration, parseFloat($('to').value) || S.duration);
+
+$('play').addEventListener('click', () => (playing ? stopPlayback() : play()));
+$('seek').addEventListener('input', e => seek(+e.target.value));
+$('speed').addEventListener('change', e => {
+  const t = now(); rate = +e.target.value;
+  if (hasAudio()) audio.playbackRate = rate; else { posStart = t; clockStart = actx ? actx.currentTime : 0; }
+  resetPtr(t);
+});
+$('orig').addEventListener('change', e => { audio.muted = !e.target.checked; });
+$('synth').addEventListener('change', () => resetPtr(now()));
+audio.addEventListener('ended', () => stopPlayback());
+let guitarUrl = null;
+$('guitarOnly').addEventListener('change', async e => {
+  if (!S.audioUrl) return;
+  const t = now(), was = playing;
+  if (was) stopPlayback();
+  if (e.target.checked && S.guitarBlob) {
+    if (guitarUrl) URL.revokeObjectURL(guitarUrl);
+    guitarUrl = URL.createObjectURL(S.guitarBlob);
+    audio.src = guitarUrl; audioOffset = S.guitarOffset || 0;
+  } else { audio.src = S.audioUrl; audioOffset = 0; }
+  await new Promise(r => audio.addEventListener('loadedmetadata', r, { once: true }));
+  seek(t);
+  if (was) play();
+});
+
+// ---------- Anzeige-Schleife ----------
+let curCluster = -2, curChord = -2;
+function findCluster(t) {
+  let lo = 0, hi = S.clusters.length - 1, r = -1;
+  while (lo <= hi) { const m = (lo + hi) >> 1; if (S.clusters[m].t <= t + 0.02) { r = m; lo = m + 1; } else hi = m - 1; }
+  return r;
+}
+function update(force) {
+  const t = now();
+  if (playing && t >= loopEnd() - 0.02) {
+    if ($('loop').checked) seek(loopStart());
+    else if (!hasAudio()) { stopPlayback(); seek(S.duration); }
+  }
+  $('time').textContent = `${M.fmtTime(t)} / ${M.fmtTime(S.duration)}`;
+  if (document.activeElement !== $('seek')) $('seek').value = t;
+  let ci = findCluster(t);
+  if (ci >= 0 && t - S.clusters[ci].end > 1.2) ci = -1;
+  if (ci !== curCluster || force) {
+    tabSpans.get(curCluster)?.forEach(e => e.classList.remove('on'));
+    curCluster = ci;
+    const c = S.clusters[ci], next = S.clusters[findCluster(t) + 1];
+    drawDots(c, next);
+    const els = tabSpans.get(ci);
+    if (els) {
+      els.forEach(e => e.classList.add('on'));
+      if (playing) {
+        const pre = $('tab'), r = els[0].getBoundingClientRect(), pr = pre.getBoundingClientRect();
+        if (r.top < pr.top + 10 || r.bottom > pr.bottom - 10) pre.scrollTop += r.top - pr.top - pr.height / 3;
+        if (r.left < pr.left + 10 || r.right > pr.right - 10) pre.scrollLeft += r.left - pr.left - pr.width / 2;
+      }
+    }
+    $('nowNotes').textContent = c ? c.notes.filter(n => n.s >= 0).map(n => `${M.noteName(n.p)} (Saite ${6 - n.s}, Bund ${n.f})`).join(' · ') : (S.notes.length ? 'Pause' : 'Noch nichts geladen');
+  }
+  const chi = S.chords.findIndex(c => t >= c.t && t < c.end);
+  if (chi !== curChord || force) {
+    curChord = chi;
+    const ch = S.chords[chi];
+    $('nowChord').textContent = ch ? ch.name : '–';
+    document.querySelectorAll('.chip.on,.shape.on').forEach(e => e.classList.remove('on'));
+    if (ch) {
+      const chip = document.querySelector(`.chip[data-i="${chi}"]`);
+      chip?.classList.add('on');
+      if (playing && chip) { const box = $('chips'); box.scrollLeft = chip.offsetLeft - box.clientWidth / 3; }
+      document.querySelector(`.shape[data-name="${CSS.escape(ch.name)}"]`)?.classList.add('on');
+    }
+  }
+}
+function loop() { if (playing) { schedule(); update(false); } requestAnimationFrame(loop); }
+requestAnimationFrame(loop);
+
+$('tab').addEventListener('click', e => {
+  const el = e.target.closest('.n'); if (!el) return;
+  seek(S.clusters[+el.dataset.i].t - 0.03);
+});
+$('chips').addEventListener('click', e => {
+  const el = e.target.closest('.chip'); if (el) seek(+el.dataset.t);
+});
+let rz; const ro = new ResizeObserver(() => { clearTimeout(rz); rz = setTimeout(() => { if (S.clusters.length) { renderTab(); update(true); } }, 150); });
+ro.observe($('tab'));
+
+$('copy').addEventListener('click', async () => {
+  if (!S.tab) return;
+  const head = `${S.title || 'Riff'} · Stimmung: ${M.TUNINGS[S.tuning].name}\nAkkorde: ${S.chords.map(c => c.name).join(' ')}\n\n`;
+  try { await navigator.clipboard.writeText(head + M.tabToText(S.tab)); $('copy').textContent = 'Kopiert'; }
+  catch { $('copy').textContent = 'Kopieren nicht möglich'; }
+  setTimeout(() => { $('copy').textContent = 'Tab kopieren'; }, 1800);
+});
+
+// ---------- Datei laden ----------
+async function openFile(file) {
+  if (!file) return;
+  stopPlayback();
+  setStatus(true, 'Datei wird gelesen …', 0.01);
+  try {
+    const buf = await file.arrayBuffer();
+    S.decoded = await decode(buf);
+  } catch (e) {
+    setStatus(true, 'Diese Datei konnte nicht gelesen werden. Versuch MP3, WAV oder M4A.', 0); return;
+  }
+  if (S.audioUrl) URL.revokeObjectURL(S.audioUrl);
+  S.audioUrl = URL.createObjectURL(file); S.guitarBlob = null; audioOffset = 0; $('guitarOnly').checked = false; $('guitarOnly').disabled = true;
+  audio.src = S.audioUrl;
+  S.title = (file.name || 'Aufnahme').replace(/\.[^.]+$/, '');
+  $('rname').value = S.title;
+  $('from').value = 0; $('to').value = '';
+  $('synth').checked = false; $('origWrap').hidden = false;
+  if (S.decoded.duration > 90) $('to').value = '';
+  await analyze();
+}
+$('file').addEventListener('change', e => openFile(e.target.files[0]));
+const drop = document.body;
+drop.addEventListener('dragover', e => { e.preventDefault(); $('drop').classList.add('over'); });
+drop.addEventListener('dragleave', e => { if (e.target === document.body || !e.relatedTarget) $('drop').classList.remove('over'); });
+drop.addEventListener('drop', e => { e.preventDefault(); $('drop').classList.remove('over'); openFile(e.dataTransfer.files[0]); });
+$('rerun').addEventListener('click', () => {
+  if (S.decoded) analyze();
+  else if (S.notes.length) { loadResult({ notes: S.notes.map(n => ({ t: n.t, d: n.d, p: n.p, a: n.a, bend: n.bend })), duration: S.duration, tuning: tunSel.value, title: S.title }); }
+});
+tunSel.addEventListener('change', () => { $('rerun').disabled = !(S.decoded || S.notes.length); });
+
+// ---------- Beispiel-Riff (synthetisch, Karplus-Strong) ----------
+function demoAudio() {
+  const sr = 44100, open = M.TUNINGS.standard.open;
+  const ev = []; let t = 0.3;
+  const q = 0.24;
+  // Riff (eigene Komposition in E-Moll-Pentatonik)
+  const riff = [[0, 0], [0, 3], [1, 0], [1, 2], [0, 3], [1, 0], [2, 0], [2, 2], [1, 2], [0, 3], [0, 0]];
+  for (let r = 0; r < 2; r++) for (const [s, f] of riff) { ev.push({ t, p: open[s] + f, d: q * 0.95 }); t += q; }
+  t += 0.3;
+  // kleines Solo mit Bending
+  const solo = [[3, 9], [4, 8], [4, 10], [5, 7], [5, 10], [5, 12, 1], [5, 10], [4, 10], [4, 8], [3, 9], [3, 7]];
+  for (const [s, f, b] of solo) { ev.push({ t, p: open[s] + f, d: q * (b ? 3 : 1.1), bend: b }); t += b ? q * 3 : q; }
+  t += 0.4;
+  // Akkorde Em – C – G – D, angeschlagen
+  const ch = { Em: [0, 2, 2, 0, 0, 0], C: [-1, 3, 2, 0, 1, 0], G: [3, 2, 0, 0, 0, 3], D: [-1, -1, 0, 2, 3, 2] };
+  for (const name of ['Em', 'C', 'G', 'D']) {
+    for (const hit of [0, 1]) {
+      ch[name].forEach((f, s) => { if (f >= 0) ev.push({ t: t + s * 0.018, p: open[s] + f, d: 0.9 }); });
+      t += 0.95;
+    }
+  }
+  const N = Math.ceil((t + 1.5) * sr), out = new Float32Array(N);
+  for (const e of ev) {
+    const f0 = M.midiToHz(e.p), period = Math.round(sr / f0), buf = new Float32Array(period);
+    for (let i = 0; i < period; i++) buf[i] = Math.random() * 2 - 1;
+    const st = Math.floor(e.t * sr), len = Math.floor((e.d + 0.6) * sr);
+    let idx = 0, prev = 0;
+    for (let i = 0; i < len && st + i < N; i++) {
+      let pos = idx;
+      if (e.bend) {
+        const k = Math.min(1, Math.max(0, (i / sr - 0.15) / 0.25)); // um einen Ganzton hochziehen
+        pos = idx; buf.length; // Tonhöhe über Lesegeschwindigkeit
+        const step = 2 ** (2 * k / 12);
+        idx = (idx + step) % period;
+      } else idx = (idx + 1) % period;
+      const j = Math.floor(pos) % period, j2 = (j + 1) % period;
+      const v = (buf[j] + buf[j2]) * 0.5 * 0.996;
+      buf[j] = v;
+      const damp = i > e.d * sr ? Math.exp(-(i - e.d * sr) / (0.05 * sr)) : 1;
+      out[st + i] += (v * 0.6 + prev * 0.4) * 0.25 * damp; prev = v;
+    }
+  }
+  let mx = 0; for (const v of out) mx = Math.max(mx, Math.abs(v));
+  for (let i = 0; i < N; i++) out[i] = out[i] / (mx || 1) * 0.8;
+  return { samples: out, sr };
+}
+function wavBlob(samples, sr) {
+  const b = new ArrayBuffer(44 + samples.length * 2), v = new DataView(b);
+  const w = (o, s) => [...s].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+  w(0, 'RIFF'); v.setUint32(4, 36 + samples.length * 2, true); w(8, 'WAVE'); w(12, 'fmt ');
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, sr, true);
+  v.setUint32(28, sr * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, 'data');
+  v.setUint32(40, samples.length * 2, true);
+  for (let i = 0; i < samples.length; i++) v.setInt16(44 + i * 2, Math.max(-1, Math.min(1, samples[i])) * 32767, true);
+  return new Blob([b], { type: 'audio/wav' });
+}
+async function loadDemo() {
+  stopPlayback();
+  setStatus(true, 'Beispiel-Riff wird erzeugt …', 0.01);
+  await new Promise(r => setTimeout(r, 30));
+  const { samples, sr } = demoAudio();
+  const blob = wavBlob(samples, sr);
+  S.decoded = await decode(await blob.arrayBuffer());
+  if (S.audioUrl) URL.revokeObjectURL(S.audioUrl);
+  S.audioUrl = URL.createObjectURL(blob); audio.src = S.audioUrl; S.guitarBlob = null; audioOffset = 0; $('guitarOnly').checked = false; $('guitarOnly').disabled = true;
+  S.title = 'Beispiel-Riff (synthetisch erzeugt)';
+  $('rname').value = ''; $('from').value = 0; $('to').value = ''; tunSel.value = 'standard';
+  $('origWrap').hidden = false;
+  await analyze();
+}
+$('demo').addEventListener('click', loadDemo);
+
+
+// ---------- Mikrofon-Aufnahme (nur wo der Browser es erlaubt) ----------
+let recorder = null, recChunks = [], recStart = 0, recTimer = null, recStream = null;
+const recBtn = $('rec');
+const canRecord = !!(navigator.mediaDevices?.getUserMedia && window.MediaRecorder) && !window.claude;
+if (canRecord) recBtn.hidden = false;
+async function startRec() {
+  try {
+    recStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+  } catch (e) { setStatus(true, 'Kein Zugriff aufs Mikrofon. Bitte in den Einstellungen erlauben.', 0); return; }
+  stopPlayback();
+  recChunks = [];
+  recorder = new MediaRecorder(recStream);
+  recorder.ondataavailable = e => { if (e.data.size) recChunks.push(e.data); };
+  recorder.onstop = async () => {
+    recStream.getTracks().forEach(t => t.stop());
+    clearInterval(recTimer);
+    recBtn.textContent = '● Aufnehmen'; recBtn.classList.remove('pri');
+    const type = recorder.mimeType || recChunks[0]?.type || 'audio/mp4';
+    const blob = new Blob(recChunks, { type });
+    const d = new Date();
+    const f = new File([blob], `Aufnahme ${d.toLocaleDateString('de-DE')} ${d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}`, { type });
+    recorder = null;
+    await openFile(f);
+  };
+  recorder.start(1000);
+  recStart = Date.now();
+  recBtn.textContent = '■ Stopp 0:00'; recBtn.classList.add('pri');
+  setStatus(true, 'Aufnahme läuft. Spiel den Song ab oder spiel selbst.', 0);
+  recTimer = setInterval(() => { recBtn.textContent = '■ Stopp ' + M.fmtTime((Date.now() - recStart) / 1000); }, 500);
+}
+recBtn.addEventListener('click', () => (recorder ? recorder.stop() : startRec()));
+
+// ---------- Speichern ----------
+const LS = 'riffleser.saved.v1';
+let db = null, uid = null, lib = [];
+const packNotes = ns => ns.map(n => [n.t, n.d, n.p, n.a, n.bend ? 1 : 0].join(',')).join(';');
+const unpackNotes = s => (s ? s.split(';').map(r => { const [t, d, p, a, b] = r.split(',').map(Number); return { t, d, p, a, bend: b }; }) : []);
+// lokaler Speicher: IndexedDB (groß genug für ganze Songs), sonst localStorage
+function idb() {
+  return new Promise((res, rej) => {
+    if (!window.indexedDB) return rej(new Error('kein IndexedDB'));
+    const r = indexedDB.open('riffleser', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('kv');
+    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+  });
+}
+async function localList() {
+  try {
+    const d = await idb();
+    const v = await new Promise((res, rej) => { const q = d.transaction('kv').objectStore('kv').get('list'); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); });
+    if (v) return v;
+  } catch {}
+  try { return JSON.parse(localStorage.getItem(LS) || '[]'); } catch { return []; }
+}
+async function localSave(list) {
+  try {
+    const d = await idb();
+    await new Promise((res, rej) => { const t = d.transaction('kv', 'readwrite'); t.objectStore('kv').put(list, 'list'); t.oncomplete = res; t.onerror = () => rej(t.error); });
+    return true;
+  } catch {}
+  try { localStorage.setItem(LS, JSON.stringify(list)); return true; } catch { return false; }
+}
+
+function renderLib() {
+  const box = $('lib');
+  if (!lib.length) { box.innerHTML = '<div class="empty">Noch nichts gespeichert. Nach einer Analyse oben einen Namen eingeben und speichern.</div>'; return; }
+  box.innerHTML = lib.map(r => `<div class="item"><span class="nm">${esc(r.name)}<br><small>${esc(new Date(r.created).toLocaleDateString('de-DE'))} · ${esc(M.fmtTime(r.duration || 0))} · ${esc((r.chordNames || '').slice(0, 60))}</small></span>
+    <button data-open="${esc(r.id)}">Öffnen</button><button data-del="${esc(r.id)}" aria-label="${esc(r.name)} löschen">Löschen</button></div>`).join('');
+}
+async function refreshLib() {
+  if (db && uid) {
+    try {
+      const snap = await db.collection('data/users/' + uid).get();
+      lib = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => b.created - a.created);
+    } catch (e) { console.error(e); lib = await localList(); }
+  } else lib = await localList();
+  renderLib();
+}
+$('save').addEventListener('click', async () => {
+  if (!S.notes.length) return;
+  const name = $('rname').value.trim() || S.title || 'Riff';
+  const rec = {
+    name, created: Date.now(), tuning: S.tuning, duration: S.duration,
+    notes: packNotes(S.notes), chordNames: S.chords.map(c => c.name).join(' '),
+  };
+  const id = S.savedId || 'r' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  $('save').disabled = true;
+  try {
+    if (db && uid) await db.doc('data/users/' + uid + '/' + id).set(rec);
+    else { const l = (await localList()).filter(r => r.id !== id); l.unshift({ id, ...rec }); if (!(await localSave(l))) throw new Error('Speicher voll'); }
+    S.savedId = id;
+    $('saveMsg').textContent = db && uid ? 'Gespeichert, auf all deinen Geräten verfügbar.' : 'Gespeichert auf diesem Gerät.';
+    await refreshLib();
+  } catch (e) { console.error(e); $('saveMsg').textContent = 'Speichern hat nicht geklappt: ' + (e.message || e); }
+  finally { $('save').disabled = false; }
+});
+$('lib').addEventListener('click', async e => {
+  const o = e.target.closest('[data-open]'), d = e.target.closest('[data-del]');
+  if (o) {
+    const r = lib.find(x => x.id === o.dataset.open); if (!r) return;
+    stopPlayback();
+    if (S.audioUrl) URL.revokeObjectURL(S.audioUrl);
+    S.audioUrl = null; audio.removeAttribute('src'); S.guitarBlob = null; audioOffset = 0; $('guitarOnly').checked = false; $('guitarOnly').disabled = true; S.decoded = null; posStart = 0;
+    $('synth').checked = true; $('origWrap').hidden = true;
+    $('from').value = 0; $('to').value = '';
+    S.savedId = r.id; $('rname').value = r.name;
+    loadResult({ notes: unpackNotes(r.notes), duration: r.duration, tuning: r.tuning, title: r.name });
+    $('rerun').disabled = false;
+    $('top').scrollIntoView({ behavior: 'smooth' });
+  }
+  if (d) {
+    const btn = d;
+    if (btn.dataset.sure !== '1') { btn.dataset.sure = '1'; btn.textContent = 'Wirklich löschen?'; setTimeout(() => { btn.dataset.sure = ''; btn.textContent = 'Löschen'; }, 3000); return; }
+    const id = btn.dataset.del;
+    try {
+      if (db && uid) await db.doc('data/users/' + uid + '/' + id).delete();
+      else await localSave((await localList()).filter(r => r.id !== id));
+      if (S.savedId === id) S.savedId = null;
+    } catch (err) { console.error(err); }
+    await refreshLib();
+  }
+});
+
+// Datenbank anbinden, wenn verfügbar
+refreshLib();
+if ('serviceWorker' in navigator && !window.claude && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+(async () => {
+  try {
+    const [d, u] = await Promise.all([window.claude?.use?.('db'), window.claude?.use?.('user')]);
+    if (d && u) {
+      const id = await u.id();
+      if (id) { db = d; uid = id; await refreshLib(); }
+    }
+  } catch (e) { console.error(e); }
+})();
+
+drawFretboard();
+// Beim Öffnen gleich das Beispiel zeigen
+loadDemo();
+}

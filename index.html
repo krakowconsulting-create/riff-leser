@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Riff-Leser</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Riff-Leser">
+<meta name="theme-color" content="#2b1b13">
+<meta name="claude:search" content="Eine Gitarren-App, in die man einen Song oder ein Snippet hochlädt. Sie erkennt die gespielten Töne, Riffs und Solos und zeigt sie als Tabulatur, auf einem animierten Griffbrett und als Akkord-Griffbilder zum Nachspielen. Ergebnisse lassen sich speichern und später langsamer abspielen und üben. Ähnlich wie ein Tab-Transkriptions- oder Akkorderkennungs-Tool.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;600&display=swap">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#f6eee2,#15100d);--ink:light-dark(#1f1611,#f1e8dc);--mute:light-dark(#6d5d50,#b4a595);
+--card:light-dark(#fffaf3,#211913);--line:light-dark(#e3d5c2,#3a2c22);
+--wood:#2b1b13;--wood2:#3a2519;--bone:#efe4d0;--acc:#e0452b;--acc2:light-dark(#b8321b,#ff7a5c)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Barlow,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Barlow Condensed",Barlow,sans-serif;line-height:1.05;margin:0}
+h1{font-size:clamp(34px,6vw,50px)}h2{font-size:30px;margin-bottom:12px}
+.wrap{max-width:1240px;margin:0 auto;padding:0 18px}
+pre,.scroll{overflow-x:auto}
+button,select,input,.btn{font:inherit;font-size:16px}
+button,.btn{min-height:44px;padding:0 16px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer;font-weight:600;display:inline-flex;align-items:center;gap:8px}
+button.pri,.btn.pri{background:var(--acc);border-color:var(--acc);color:#fff}
+button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+select,input[type=number],input[type=text]{min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:0 10px}
+label{display:inline-flex;align-items:center;gap:8px}
+input[type=checkbox]{width:20px;height:20px;accent-color:var(--acc)}
+input[type=range]{accent-color:var(--acc)}
+
+/* Band oben: Holz */
+.stage{background:var(--wood);color:var(--bone);padding:calc(22px + env(safe-area-inset-top)) 0 18px}
+.wrap{padding-left:max(18px,env(safe-area-inset-left));padding-right:max(18px,env(safe-area-inset-right))}
+.stage .btn,.stage button,.stage select,.stage input[type=number]{background:#3b281d;color:var(--bone);border-color:#5a4030}
+.stage button.pri,.stage .btn.pri{background:var(--acc);border-color:var(--acc);color:#fff}
+.head{display:flex;flex-wrap:wrap;gap:14px 24px;align-items:end;justify-content:space-between}
+.head p{margin:6px 0 0;color:#cbbba5;max-width:60ch}
+.load{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.load input[type=file]{position:absolute;opacity:0;width:1px;height:1px}
+details.opts{margin-top:14px;color:#d9cbb6}
+details.opts summary{cursor:pointer;min-height:44px;display:inline-flex;align-items:center;font-weight:600}
+.optgrid{display:flex;flex-wrap:wrap;gap:12px 22px;padding:6px 0 4px}
+.optgrid input[type=number]{width:90px}
+.status{margin-top:12px;display:none;align-items:center;gap:12px;color:#e9dcc6}
+.status.on{display:flex}
+.bar{flex:1;max-width:420px;height:8px;border-radius:4px;background:#4a3326;overflow:hidden}
+.bar i{display:block;height:100%;width:0;background:var(--acc);transition:width .2s}
+.drop.over{outline:3px dashed var(--acc);outline-offset:6px;border-radius:12px}
+
+.now{display:flex;flex-wrap:wrap;align-items:end;gap:8px 22px;margin:18px 0 8px}
+.now .chord{font:700 clamp(40px,7vw,64px)/1 "Barlow Condensed",sans-serif;color:#fff;min-width:2ch}
+.now .notes{color:#cbbba5;font-size:17px}
+.now .title{margin-left:auto;color:#cbbba5;text-align:right}
+.fb{width:100%;display:block;border-radius:8px}
+.fbwrap{overflow-x:auto}
+.fbwrap svg{min-width:640px}
+.player{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;margin-top:14px}
+.player .time{font-variant-numeric:tabular-nums;min-width:96px}
+.player input[type=range]{flex:1 1 220px;min-width:160px;height:44px}
+.player label{color:#e2d5c0}
+
+section.blk{padding:30px 0 6px}
+.chips{display:flex;gap:8px;overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:6px}
+.chip{flex:none;scroll-snap-align:start;min-height:44px;padding:4px 12px;border-radius:10px;border:1px solid var(--line);background:var(--card);display:flex;flex-direction:column;align-items:flex-start;justify-content:center;line-height:1.1}
+.chip b{font:700 20px "Barlow Condensed",sans-serif}
+.chip small{color:var(--mute);font-size:13px;font-weight:400}
+.chip.on{background:var(--acc);border-color:var(--acc);color:#fff}.chip.on small{color:#ffe2da}
+.shapes{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:14px;margin-top:16px}
+.shape{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 8px 6px;text-align:center}
+.shape.on{border-color:var(--acc);box-shadow:0 0 0 2px var(--acc)}
+.shape h3{font-size:24px}
+.shape svg{width:100%;max-width:130px}
+.tabtools{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:10px}
+.tabtools .hint{color:var(--mute);font-size:14px}
+pre.tab{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;font:15px/1.35 ui-monospace,"SF Mono",Menlo,Consolas,monospace;max-height:70vh;overflow:auto;margin:0}
+pre.tab .n{cursor:pointer;color:var(--acc2);font-weight:700;border-radius:3px}
+pre.tab .n.on{background:var(--acc);color:#fff}
+pre.tab .tl{color:var(--mute)}
+.lib{display:grid;gap:10px}
+.item{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.item .nm{font-weight:600;flex:1 1 200px}
+.item small{color:var(--mute)}
+.savebar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:16px}
+.savebar input{flex:1 1 240px}
+.muted{color:var(--mute)}
+.notes-box{color:var(--mute);font-size:15px;max-width:75ch;padding-bottom:40px}
+.empty{color:var(--mute);padding:10px 0}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto!important}}
+</style>
+</head>
+<body>
+<div class="stage" id="top">
+  <div class="wrap">
+    <div class="head">
+      <div>
+        <h1>Riff-Leser</h1>
+        <p>Lade einen Song oder ein Snippet hoch oder nimm ihn auf. Die App hört die Töne heraus und zeigt dir Riffs, Solos und Akkorde als Tabulatur und Griffbilder zum Nachspielen.</p>
+      </div>
+      <div class="load drop" id="drop">
+        <label class="btn pri" for="file">Song hochladen<input type="file" id="file" accept="audio/*,video/*,.mp3,.wav,.m4a,.aac,.ogg,.flac"></label>
+        <button id="rec" hidden>● Aufnehmen</button>
+        <button id="demo">Beispiel-Riff</button>
+      </div>
+    </div>
+    <details class="opts">
+      <summary>Einstellungen für die Analyse</summary>
+      <div class="optgrid">
+        <label>Stimmung <select id="tuning"></select></label>
+        <label>Abschnitt von <input type="number" id="from" min="0" step="1" value="0" inputmode="decimal"> bis <input type="number" id="to" min="0" step="1" placeholder="Ende" inputmode="decimal"> Sek.</label>
+        <label>Empfindlichkeit <input type="range" id="sens" min="0" max="100" value="50"></label>
+        <label><input type="checkbox" id="focus" checked> Gitarrenbereich betonen</label>
+        <label id="isoWrap" hidden><input type="checkbox" id="isolate"> Nur Gitarre aus dem Mix filtern (KI, langsamer, 136 MB beim ersten Mal)</label>
+        <button id="rerun" disabled>Neu analysieren</button>
+      </div>
+    </details>
+    <div class="status" id="status" role="status"><div class="bar"><i id="prog"></i></div><span id="msg">Lädt …</span></div>
+
+    <div class="now" aria-live="off">
+      <div class="chord" id="nowChord">–</div>
+      <div class="notes" id="nowNotes">Noch nichts geladen</div>
+      <div class="title" id="nowTitle"></div>
+    </div>
+    <div class="fbwrap"><svg class="fb" id="fb" viewBox="0 0 1000 190" role="img" aria-label="Griffbrett mit den aktuell gespielten Tönen"></svg></div>
+    <div class="player">
+      <button class="pri" id="play" disabled aria-label="Abspielen">▶ Abspielen</button>
+      <span class="time" id="time">0:00 / 0:00</span>
+      <input type="range" id="seek" min="0" max="1" step="0.01" value="0" aria-label="Position">
+      <label>Tempo <select id="speed"><option value="1">100 %</option><option value="0.85">85 %</option><option value="0.75">75 %</option><option value="0.6">60 %</option><option value="0.5">50 %</option></select></label>
+      <label><input type="checkbox" id="loop"> Abschnitt wiederholen</label>
+      <label><input type="checkbox" id="synth"> Erkannte Töne hören</label>
+      <label id="origWrap"><input type="checkbox" id="orig" checked> Original hören</label>
+      <label id="guitarWrap" hidden><input type="checkbox" id="guitarOnly" disabled> Nur die Gitarre hören</label>
+    </div>
+  </div>
+</div>
+
+<main class="wrap">
+  <section class="blk">
+    <h2>Akkorde</h2>
+    <div class="chips" id="chips"><div class="empty">Die Akkordfolge erscheint hier nach der Analyse.</div></div>
+    <div class="shapes" id="shapes"></div>
+  </section>
+
+  <section class="blk">
+    <h2>Tabulatur: Riffs und Solos</h2>
+    <div class="tabtools">
+      <button id="copy" disabled>Tab kopieren</button>
+      <span class="hint">Tippe auf eine Zahl, um dorthin zu springen. „b“ heißt Bending.</span>
+    </div>
+    <pre class="tab" id="tab">Noch keine Tabulatur.</pre>
+  </section>
+
+  <section class="blk">
+    <h2>Gespeicherte Riffs</h2>
+    <div class="savebar">
+      <input type="text" id="rname" placeholder="Name, z. B. Intro-Riff" aria-label="Name zum Speichern">
+      <button class="pri" id="save" disabled>Speichern</button>
+      <span class="muted" id="saveMsg"></span>
+    </div>
+    <div class="lib" id="lib"><div class="empty">Noch nichts gespeichert.</div></div>
+  </section>
+
+  <section class="blk notes-box">
+    <h2>So funktioniert es</h2>
+    <p>Die Erkennung läuft komplett in deinem Browser mit dem offenen Modell „Basic Pitch“ von Spotify. Am besten klappt es mit Aufnahmen, in denen die Gitarre deutlich vorne ist. In einem kompletten Mix mit Bass, Gesang und Schlagzeug werden auch andere Instrumente mit erkannt. Dann hilft es, einen kurzen Abschnitt zu wählen.</p>
+    <p>Gespeichert werden die erkannten Töne, Tabs und Akkorde, nicht die Audiodatei. Zum Üben spielt die App die erkannten Töne selbst ab, auch langsamer.</p>
+  </section>
+</main>
+
+<script src="lib/tf.min.js"></script>
+<script type="module" src="app.js"></script>
+<script type="module">const h=self.claude?.hot,$=i=>document.getElementById(i),v=e=>/checkbox|radio/.test(e.type)?e.checked:e.value,was={},t={},L=new Promise(r=>addEventListener('DOMContentLoaded',r)).then(()=>document.querySelectorAll('#tuning,#from,#to,#sens,#focus,#speed,#loop,#synth,#orig,#rname').forEach(e=>{if(/^[cr]|-o/.test(e.type)||!/[^a-z](file|select-m.*|pass(wd|words?|code|phrase|port)?|pwd|[a-z]*(secret|token)|(api|private)[\W_]*keys?|cc(n.*)?|(credit|debit)?card(n.*)?|cv[vc]|security[\W_]*(code|num.*)|ssn|iban|pin(code)?|t?otp|(account|routing)[\W_]*n(um(ber)?|o)|one-time)[^a-z]/i.test(['',e.type,e.id,e.name,e.autocomplete,e.ariaLabel,e.placeholder,e.labels?.[0]?.textContent,''].join().replace(/[A-Z]+/g,c=>' '+c)))was[e.id]=v(e)}));let n=0;for(const x of['keydown','pointerdown'])addEventListener(x,e=>e.isTrusted&&(n=0),true);addEventListener('input',e=>{t[e.target.id]=1;h?.snapshot(()=>({_:Object.keys(t).filter(i=>i in was&&$(i)).map(i=>[i,was[i],v($(i))]),n:n+1}))},true);h?.ready(async d=>{await L;if((n=d.n|0)<9)d._?.forEach(([i,a,b])=>{const e=$(i),c=e&&v(e);if(e&&was[i]===a&&c!==b)if(b===!!b)e.click();else if(e.value=b,e.value!==b)e.value=c;else for(const x of['input','change'])e.dispatchEvent(new Event(x,{bubbles:true}))})})</script>
+</body>
+</html>
