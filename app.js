@@ -733,6 +733,35 @@ $('copy').addEventListener('click', async () => {
 });
 
 
+
+// ---------- Eingang: Mikrofon oder Audio-Interface ----------
+const INKEY = 'riffleser.input';
+function savedInput() { try { return localStorage.getItem(INKEY) || ''; } catch { return ''; } }
+function audioConstraints() {
+  const id = $('input').value || savedInput();
+  // Für Gitarre: keine Echo-/Rauschunterdrückung und keine automatische Lautstärke
+  const a = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
+  if (id) a.deviceId = { exact: id };
+  return { audio: a };
+}
+async function getInput() {
+  try { return await navigator.mediaDevices.getUserMedia(audioConstraints()); }
+  catch (e) {
+    if ($('input').value) { $('input').value = ''; return navigator.mediaDevices.getUserMedia(audioConstraints()); }
+    throw e;
+  } finally { listInputs(); }
+}
+async function listInputs() {
+  if (!navigator.mediaDevices?.enumerateDevices) return;
+  let devs = [];
+  try { devs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'audioinput'); } catch { return; }
+  const sel = $('input'), keep = sel.value || savedInput();
+  const opts = [{ id: '', name: 'Standard (iPhone-Mikrofon oder eingestecktes Interface)' }]
+    .concat(devs.filter(d => d.deviceId && d.deviceId !== 'default').map((d, i) => ({ id: d.deviceId, name: d.label || `Eingang ${i + 1}` })));
+  sel.innerHTML = opts.map(o => `<option value="${esc(o.id)}">${esc(o.name)}</option>`).join('');
+  sel.value = opts.some(o => o.id === keep) ? keep : '';
+}
+
 // ---------- Lernen ----------
 const L = { on: false, list: [], i: 0, mic: null, an: null, buf: null, fbuf: null, stable: 0, raf: 0, mute: 0, t0: 0, hits: 0, trainer: false, round: 0 };
 const canMic = !!(navigator.mediaDevices?.getUserMedia) && !window.claude;
@@ -773,7 +802,7 @@ async function startLearn(list, mode) {
   if (canMic && !L.mic) {
     try {
       const c = ctx(); if (c.state === 'suspended') await c.resume();
-      const st = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+      const st = await getInput();
       L.mic = st; L.an = c.createAnalyser(); L.an.fftSize = 4096;
       c.createMediaStreamSource(st).connect(L.an);
       L.buf = new Float32Array(L.an.fftSize); L.fbuf = new Float32Array(L.an.frequencyBinCount);
@@ -1056,10 +1085,18 @@ $('demo').addEventListener('click', loadDemo);
 let recorder = null, recChunks = [], recStart = 0, recTimer = null, recStream = null;
 const recBtn = $('rec');
 const canRecord = !!(navigator.mediaDevices?.getUserMedia && window.MediaRecorder) && !window.claude;
-if (canRecord) recBtn.hidden = false;
+if (canRecord) {
+  recBtn.hidden = false; $('inWrap').hidden = false; listInputs();
+  navigator.mediaDevices.addEventListener?.('devicechange', listInputs);
+  $('input').addEventListener('change', async e => {
+    try { localStorage.setItem(INKEY, e.target.value); } catch {}
+    // läuft gerade der Lernmodus mit Mikrofon, sofort umschalten
+    if (L.on && L.mic) { const i = L.i; L.mic.getTracks().forEach(t => t.stop()); L.mic = null; L.an = null; await startLearn(L.list, L.mode); L.i = i; showStep(); }
+  });
+}
 async function startRec() {
   try {
-    recStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+    recStream = await getInput();
   } catch (e) { setStatus(true, 'Kein Zugriff aufs Mikrofon. Bitte in den Einstellungen erlauben.', 0); return; }
   stopPlayback();
   recChunks = [];

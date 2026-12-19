@@ -225,6 +225,7 @@ pre.tab .n.on{box-shadow:0 0 0 3px var(--acc),0 0 16px var(--acc)}
         <label>Abschnitt von <input type="number" id="from" min="0" step="1" value="0" inputmode="decimal"> bis <input type="number" id="to" min="0" step="1" placeholder="Ende" inputmode="decimal"> Sek.</label>
         <label>Empfindlichkeit <input type="range" id="sens" min="0" max="100" value="50"></label>
         <label><input type="checkbox" id="focus" checked> Gitarrenbereich betonen</label>
+        <label id="inWrap" hidden>Eingang <select id="input" aria-label="Eingang für Aufnahme und Lernmodus"></select></label>
         <label id="isoWrap" hidden><input type="checkbox" id="isolate"> Nur Gitarre aus dem Mix filtern (KI, langsamer, 136 MB beim ersten Mal)</label>
         <button id="rerun" disabled>Neu analysieren</button>
       </div>
