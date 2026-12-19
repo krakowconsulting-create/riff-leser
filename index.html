@@ -116,6 +116,45 @@ pre.tab .tl{color:var(--mute)}
 .fb.hitflash{animation:fbhit .5s ease-out}
 @keyframes fbhit{0%{filter:brightness(1.6) saturate(1.4)}100%{filter:none}}
 .lpanel.done .lbig{color:#5fd3b0}
+
+.grips{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.4fr);gap:12px;margin:4px 0 14px}
+.gcard,.gmove{background:#21150f;border:1px solid #4a3326;border-radius:14px;padding:10px 12px;color:#e2d5c0}
+.gcard{display:flex;flex-direction:column;gap:2px}
+.grow{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
+.gcard small,.gmove small{color:#b9a892;font-size:13px}
+.gcard b{font:700 clamp(30px,5vw,44px)/1 "Barlow Condensed",sans-serif;color:#fff}
+.gnow{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc),0 10px 26px rgba(224,69,43,.25)}
+.gnow b{text-shadow:0 0 20px rgba(224,69,43,.6)}
+.gdia{color:#efe4d0;flex:0 1 110px;min-width:70px}
+.gdia svg{width:100%;display:block}
+.gnext{opacity:.85}
+.gsub{font-size:14px;color:#e2d5c0;white-space:pre-line;line-height:1.35;margin-top:4px}
+.gmove ul{margin:6px 0 0;padding-left:18px;font-size:15px;line-height:1.45}
+.gmove li.stay{color:#5fd3b0}.gmove li.move{color:#ffd36b}.gmove li.new{color:#ff9a7a}
+.gcard.swap{animation:swap .45s cubic-bezier(.2,1.4,.4,1)}
+@keyframes swap{from{transform:translateX(30px);opacity:0}to{transform:none;opacity:1}}
+.fb .grip text{pointer-events:none}
+@media(max-width:700px){.grips{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.gmove{grid-column:1/-1}.gdia{max-width:84px}}
+
+.fb .fing,.fb .gb{transition:transform .55s cubic-bezier(.3,1.5,.5,1),opacity .3s;filter:drop-shadow(0 0 8px rgba(224,69,43,.7))}
+.fb .gb{transition:transform .55s cubic-bezier(.3,1.5,.5,1),opacity .3s,height .4s}
+.fb .mk{animation:dotin .3s ease-out}
+.fb .pv{transform-box:fill-box;transform-origin:center;animation:pv .6s ease-in-out infinite alternate}
+@keyframes pv{from{transform:scale(.85);opacity:.5}to{transform:scale(1.15);opacity:1}}
+.gcount{height:4px;border-radius:2px;background:#3b281d;overflow:hidden;margin:4px 0 6px}
+.gcount i{display:block;height:100%;width:0;background:#ffd36b}
+.gnext.soon{opacity:1;border-color:#ffd36b;animation:soon .6s ease-in-out infinite alternate}
+@keyframes soon{from{box-shadow:0 0 0 0 rgba(255,211,107,.0)}to{box-shadow:0 0 0 6px rgba(255,211,107,.25)}}
+
+.pick{margin-top:12px;display:grid;gap:6px}
+.pick small{color:#b9a892;font-size:13px}
+.pchips{display:flex;gap:8px;overflow-x:auto;padding-bottom:4px}
+.pchip{flex:none;min-height:44px;border-radius:12px;padding:4px 12px;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;line-height:1.15;background:#3b281d;border:1px solid #5a4030;color:var(--bone)}
+.pchip b{font:700 18px "Barlow Condensed",sans-serif}
+.pchip small{font-size:12px;color:#cbbba5}
+.pchip.riff{border-left:5px solid #6fb1ff}.pchip.solo{border-left:5px solid #ff6a4a}.pchip.chord{border-left:5px solid #5fd3b0}
+.pchip.sel{background:var(--acc);border-color:var(--acc);color:#fff}.pchip.sel small{color:#ffe2da}
+.pchip.cd{flex-direction:row;align-items:center;gap:6px}
 /* ---------- Pfeffer: Bewegung und Licht ---------- */
 .stage{position:relative;overflow:hidden;background:radial-gradient(110% 90% at 85% -20%,#5a3122 0%,#2b1b13 55%,#1d120d 100%)}
 .stage>.wrap{position:relative;z-index:1}
@@ -197,6 +236,11 @@ pre.tab .n.on{box-shadow:0 0 0 3px var(--acc),0 0 16px var(--acc)}
       <div class="notes" id="nowNotes">Noch nichts geladen</div>
       <div class="title" id="nowTitle"></div>
     </div>
+    <div class="grips" id="grips" hidden>
+      <div class="gcard gnow"><small>Jetzt greifen</small><div class="grow"><b id="gNowName">–</b><div class="gdia" id="gNowDia"></div></div><span class="gsub" id="gNowSub"></span></div>
+      <div class="gcard gnext" id="gnextCard"><small>Als Nächstes <span id="gIn"></span></small><span class="gcount"><i id="gCount"></i></span><div class="grow"><b id="gNextName">–</b><div class="gdia" id="gNextDia"></div></div><span class="gsub" id="gNextSub"></span></div>
+      <div class="gmove"><small>So greifst du um</small><ul id="gMove"></ul></div>
+    </div>
     <div class="fbwrap"><svg class="fb" id="fb" viewBox="0 0 1000 190" role="img" aria-label="Griffbrett mit den aktuell gespielten Tönen"></svg></div>
     <div class="hwhead"><b>Notenbahn</b><span>Die Zahlen sind die Bünde. Wischen zum Spulen.</span></div>
     <canvas class="hw" id="hw" aria-label="Notenbahn: kommende Töne pro Saite"></canvas>
@@ -208,14 +252,21 @@ pre.tab .n.on{box-shadow:0 0 0 3px var(--acc),0 0 16px var(--acc)}
       <label><input type="checkbox" id="loop"> Abschnitt wiederholen</label>
       <label><input type="checkbox" id="synth"> Erkannte Töne hören</label>
       <label id="origWrap"><input type="checkbox" id="orig" checked> Original hören</label>
-      <label id="guitarWrap" hidden><input type="checkbox" id="guitarOnly" disabled> Nur die Gitarre hören</label>
+      <label id="guitarWrap" hidden><input type="checkbox" id="guitarOnly"> Nur die Gitarre hören</label>
     </div>
     <div class="learn" id="learn">
       <div class="lhead">
         <b>Lernen</b>
         <button id="lStart" disabled>Schritt für Schritt üben</button>
+        <button id="gStart" disabled>Griffe üben</button>
         <button id="tStart" disabled>Tempo-Trainer</button>
-        <span class="lsub" id="lSub">Übt den gewählten Abschnitt oder den ganzen Song.</span>
+        <span class="lsub" id="lSub">Übt den gewählten Teil oder den ganzen Song.</span>
+      </div>
+      <div class="pick" id="pick" hidden>
+        <small>Was willst du üben?</small>
+        <div class="pchips" id="parts"></div>
+        <small>Oder einen einzelnen Akkord greifen lernen:</small>
+        <div class="pchips" id="pchords"></div>
       </div>
       <div class="lpanel" id="lpanel" hidden>
         <div class="lstat">

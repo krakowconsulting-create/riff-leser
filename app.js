@@ -150,7 +150,6 @@ async function isolateGuitar(buf, from, to) {
   const ab = new AudioBuffer({ length: len, numberOfChannels: 1, sampleRate: DM_SR });
   ab.copyToChannel(out, 0);
   S.guitarBlob = wavBlob(out, DM_SR); S.guitarOffset = start;
-  $('guitarOnly').disabled = false;
   return ab;
 }
 if (canIsolate) { $('isoWrap').hidden = false; $('guitarWrap').hidden = false; }
@@ -209,16 +208,17 @@ function loadResult({ notes, duration, tuning, title }) {
   S.notes = notes; S.duration = duration; S.tuning = tuning in M.TUNINGS ? tuning : 'standard'; S.title = title || '';
   tunSel.value = S.tuning;
   const open = M.TUNINGS[S.tuning].open;
-  S.clusters = M.assignTab(M.clusterNotes(notes), open);
+  S.clusters = M.assignFingers(M.assignTab(M.clusterNotes(notes), open));
   S.clusters.forEach(c => c.notes.forEach(n => { n.bend = n.bend || 0; }));
   S.chords = M.detectChords(notes, duration);
   $('nowTitle').textContent = S.title;
   $('seek').max = duration; $('seek').value = 0;
   if (typeof L !== 'undefined') { if (L.on) stopLearn(); if (L.trainer) stopTrainer(); }
   $('lStart').disabled = $('tStart').disabled = !notes.length;
+  $('gStart').disabled = !S.chords.length && !notes.length;
   $('play').disabled = !notes.length; $('copy').disabled = !notes.length; $('save').disabled = !notes.length;
   if (!$('rname').value && S.title) $('rname').value = S.title;
-  drawFretboard(); renderChords(); renderTab();
+  drawFretboard(); renderChords(); renderTab(); renderParts();
   curCluster = -2; curChord = -2;
   update(true); hwDirty = true;
 }
@@ -245,14 +245,15 @@ function drawFretboard() {
   }
   for (let i = 0; i < 6; i++) {
     s += `<line class="str" id="str${i}" x1="${FB.nut - 2}" x2="${FB.W}" y1="${sy(i)}" y2="${sy(i)}" stroke="#d8c39a" stroke-width="${3.2 - i * 0.45}"/>`;
-    s += `<text x="16" y="${sy(i) + 5}" fill="#efe4d0" font-size="16" font-weight="600" text-anchor="middle" font-family="Barlow">${esc(labs[i])}</text>`;
+    s += `<text x="11" y="${sy(i) + 5}" fill="#efe4d0" font-size="14" font-weight="600" text-anchor="middle" font-family="Barlow">${esc(labs[i])}</text>`;
   }
-  s += `<g id="fbNext"></g><g id="fbDots"></g>`;
+  s += `<g id="fbGrip" class="grip"></g><g id="fbNext"></g><g id="fbDots"></g>`;
   $('fb').innerHTML = s;
 }
 const SCOL = ['#c58bff', '#6fb1ff', '#5fd3b0', '#ffd36b', '#ffa24c', '#ff6a4a'];
 const dotX = f => (f === 0 ? FB.nut - 20 : (fx(f) + fx(f - 1)) / 2);
 function drawDots(c, next) {
+  if (typeof L !== 'undefined' && L.on && L.mode !== 'notes') c = next = null;
   const dots = c ? c.notes.filter(n => n.s >= 0).map(n => {
     const col = SCOL[n.s], x = dotX(n.f), y = sy(n.s);
     return `<circle class="ring" cx="${x}" cy="${y}" r="13" stroke="${col}"/>` +
@@ -261,7 +262,7 @@ function drawDots(c, next) {
   }).join('') : '';
   const nx = next ? next.notes.filter(n => n.s >= 0).map(n =>
     `<circle cx="${dotX(n.f)}" cy="${sy(n.s)}" r="12" fill="none" stroke="#efe4d0" stroke-width="2" stroke-dasharray="4 3" opacity=".7"/>`).join('') : '';
-  $('fbDots').innerHTML = dots; $('fbNext').innerHTML = nx;
+  $('fbDots').innerHTML = dots; if (!S.chords.length) $('fbNext').innerHTML = nx;
   // auf kleinen Bildschirmen das Griffbrett zu den Tönen mitscrollen
   const wrap = document.querySelector('.fbwrap'), fs = c?.notes.filter(n => n.s >= 0) || [];
   if (fs.length && wrap.scrollWidth > wrap.clientWidth + 4) {
@@ -293,7 +294,7 @@ function diagram(shape) {
   }
   fr.forEach((f, i) => {
     const x = x0 + i * dx;
-    if (f < 0) s += `<text x="${x}" y="${y0 - 9}" font-size="12" text-anchor="middle" fill="${ink}">×</text>`;
+    if (f < 0) { if (!shape.riff) s += `<text x="${x}" y="${y0 - 9}" font-size="12" text-anchor="middle" fill="${ink}">×</text>`; }
     else if (f === 0) s += `<circle cx="${x}" cy="${y0 - 13}" r="4" fill="none" stroke="${ink}"/>`;
     else {
       const y = y0 + (f - base + 0.5) * dy;
@@ -443,6 +444,17 @@ audio.addEventListener('ended', () => stopPlayback());
 let guitarUrl = null;
 $('guitarOnly').addEventListener('change', async e => {
   if (!S.audioUrl) return;
+  // Noch keine Gitarrenspur? Dann zuerst herausfiltern (mit Hinweis), danach umschalten.
+  if (e.target.checked && !S.guitarBlob) {
+    e.target.checked = false;
+    if (!S.decoded) return;
+    $('isolate').checked = true;
+    document.querySelector('details.opts').open = true;
+    setStatus(true, 'Für „Nur die Gitarre hören“ wird die Gitarre jetzt aus dem Mix gefiltert. Das dauert einen Moment …', 0.01);
+    await analyze();
+    if (!S.guitarBlob) return;
+    e.target.checked = true;
+  }
   const t = now(), was = playing;
   if (was) stopPlayback();
   if (e.target.checked && S.guitarBlob) {
@@ -489,6 +501,8 @@ function update(force) {
     $('nowNotes').textContent = c ? c.notes.filter(n => n.s >= 0).map(n => `${M.noteName(n.p)} (Saite ${6 - n.s}, Bund ${n.f})`).join(' · ') : (S.notes.length ? 'Pause' : 'Noch nichts geladen');
   }
   const chi = S.chords.findIndex(c => t >= c.t && t < c.end);
+  if (force) gripKey = '';
+  updateGrips(t, chi);
   if (chi !== curChord || force) {
     curChord = chi;
     const ch = S.chords[chi];
@@ -504,6 +518,121 @@ function update(force) {
   }
 }
 
+
+// ---------- Griffe: jetzt greifen, als Nächstes, umgreifen ----------
+function shapeOf(ch) { return ch ? M.chordShape(ch.name, ch.root, ch.type, M.TUNINGS[S.tuning].open) : null; }
+function drawGrip(shape) {
+  const g = $('fbGrip'); if (!g) return;
+  // feste Finger-Elemente, die per CSS-Übergang zum neuen Griff gleiten
+  if (!g.dataset.init) {
+    g.dataset.init = 1;
+    g.innerHTML = `<rect id="gBarre" class="gb" x="-8" y="0" width="16" height="0" rx="8" fill="rgba(239,228,208,.55)"/>` +
+      [1, 2, 3, 4].map(k => `<g class="fing" id="fing${k}"><circle r="13" fill="#efe4d0" stroke="#e0452b" stroke-width="2.5"/><text y="5" fill="#2b1b13" font-size="15" font-weight="700" text-anchor="middle" font-family="Barlow">${k}</text></g>`).join('') +
+      `<g id="gMarks"></g>`;
+  }
+  const place = (el, x, y, show) => { el.style.transform = `translate(${x}px,${y}px)`; el.style.opacity = show ? 1 : 0; };
+  const used = new Set();
+  let barre = null;
+  if (shape) {
+    const by = {};
+    shape.frets.forEach((f, s) => { const k = shape.fingers[s]; if (f > 0 && k) (by[k] = by[k] || []).push({ s, f }); });
+    for (const [k, ps] of Object.entries(by)) {
+      const top = ps.reduce((a, b) => (b.s > a.s ? b : a)), low = ps.reduce((a, b) => (b.s < a.s ? b : a));
+      place($('fing' + k), dotX(low.f), sy(low.s), true); used.add(+k);
+      if (ps.length > 1) barre = { x: dotX(low.f), y1: sy(top.s), y2: sy(low.s) };
+    }
+  }
+  for (const k of [1, 2, 3, 4]) if (!used.has(k)) $('fing' + k).style.opacity = 0;
+  const b = $('gBarre');
+  if (barre) { b.style.transform = `translate(${barre.x}px,${barre.y1 - 8}px)`; b.setAttribute('height', barre.y2 - barre.y1 + 16); b.style.opacity = 1; }
+  else b.style.opacity = 0;
+  $('gMarks').innerHTML = shape ? shape.frets.map((f, s) => f < 0 && shape.riff ? '' : f < 0
+    ? `<text class="mk" x="${FB.nut - 20}" y="${sy(s) + 5}" fill="#ff9a7a" font-size="16" font-weight="700" text-anchor="middle">×</text>`
+    : f === 0 ? `<circle class="mk" cx="${FB.nut - 20}" cy="${sy(s)}" r="7" fill="none" stroke="#efe4d0" stroke-width="2"/>` : '').join('') : '';
+}
+// Vorschau: kurz vor dem Wechsel erscheinen die Zielpunkte gestrichelt und pulsieren
+function drawPreview(shape, show) {
+  const g = $('fbNext'); if (!g) return;
+  if (!show || !shape) { if (g.dataset.prev) { g.innerHTML = ''; g.dataset.prev = ''; } return; }
+  const key = shape.frets.join();
+  if (g.dataset.prev === key) return;
+  g.dataset.prev = key;
+  g.innerHTML = shape.frets.map((f, s) => f > 0 ? `<circle class="pv" cx="${dotX(f)}" cy="${sy(s)}" r="13" fill="none" stroke="#ffd36b" stroke-width="2.5" stroke-dasharray="5 4"/>` : '').join('');
+}
+const SNAME = s => `${6 - s}. Saite`;
+function moveHints(a, b) {
+  if (!b) return [];
+  const pos = sh => { const m = new Map(); sh.frets.forEach((f, s) => { if (f > 0 && sh.fingers[s]) { const k = sh.fingers[s]; if (!m.has(k)) m.set(k, []); m.get(k).push({ s, f }); } }); return m; };
+  const A = a ? pos(a) : new Map(), B = pos(b), out = [];
+  for (const [fi, ps] of [...B.entries()].sort((x, y) => x[0] - y[0])) {
+    const p = ps[0], q = A.get(fi)?.[0], barre = ps.length > 1 ? ` (Barré über ${ps.length} Saiten)` : '';
+    if (q && q.s === p.s && q.f === p.f) out.push({ c: 'stay', t: `Finger ${fi} bleibt liegen: ${SNAME(p.s)}, Bund ${p.f}${barre}` });
+    else if (q) out.push({ c: 'move', t: `Finger ${fi} wandert zu ${SNAME(p.s)}, Bund ${p.f}${barre}` });
+    else out.push({ c: 'new', t: `Finger ${fi} neu auf ${SNAME(p.s)}, Bund ${p.f}${barre}` });
+  }
+  const open = b.frets.map((f, s) => (f === 0 ? 6 - s : null)).filter(Boolean), mute = b.frets.map((f, s) => (f < 0 ? 6 - s : null)).filter(Boolean);
+  if (open.length) out.push({ c: '', t: `Leer anschlagen: Saite ${open.join(', ')}` });
+  if (mute.length && !b.riff) out.push({ c: '', t: `Nicht anschlagen: Saite ${mute.join(', ')}` });
+  return out;
+}
+let gripKey = '';
+function noteLine(sh, c) {
+  if (!sh || !c) return '';
+  return c.notes.filter(n => n.s >= 0).map(n => `${n.f === 0 ? 'leer' : 'Finger ' + n.fi} · ${SNAME(n.s)} · Bund ${n.f}${n.bend ? ' · Bending ↗' : ''}`).join('\n');
+}
+function updateGrips(t, chi) {
+  const box = $('grips');
+  if (!S.clusters.length) { box.hidden = true; drawGrip(null); return; }
+  box.hidden = false;
+  // Akkord-Modus, wenn gerade mehrere Töne zusammen klingen und ein Akkord erkannt ist; sonst Riff/Solo-Modus
+  let ci = findCluster(t); if (ci >= 0 && t - S.clusters[ci].end > 1.2) ci = -1;
+  const ccur = S.clusters[ci], chordMode = chi >= 0 && ccur && ccur.notes.filter(n => n.s >= 0).length >= 3;
+  let cur, nxt, sa, sb, nameA, nameB, dt, span, key;
+  if (L.on && L.cur && L.mode !== 'notes') {
+    const nx = L.list[L.i + 1];
+    sa = L.cur.shape; sb = nx ? nx.shape : null; nameA = L.cur.label; nameB = nx ? nx.label : 'Fertig';
+    if (gripKey === 'L' + L.i) return;
+    gripKey = 'L' + L.i;
+    $('gIn').textContent = ''; $('gCount').style.width = '0%';
+    $('gNowName').textContent = nameA; $('gNowDia').innerHTML = diagram(sa); $('gNowSub').textContent = 'Akkord';
+    $('gNextName').textContent = nameB; $('gNextDia').innerHTML = sb ? diagram(sb) : ''; $('gNextSub').textContent = '';
+    for (const el of document.querySelectorAll('.gcard')) { el.classList.remove('swap'); void el.offsetWidth; el.classList.add('swap'); }
+    const hints = moveHints(sa, sb);
+    $('gMove').innerHTML = hints.map(h => `<li class="${h.c}">${esc(h.t)}</li>`).join('') || '<li>Gleicher Griff: loslassen und neu greifen</li>';
+    drawGrip(sa); drawPreview(null, false);
+    return;
+  }
+  if (chordMode) {
+    cur = S.chords[chi]; nxt = S.chords[chi + 1] || null;
+    sa = shapeOf(cur); sb = shapeOf(nxt); nameA = cur.name; nameB = nxt ? nxt.name : 'Ende';
+    dt = nxt ? Math.max(0, nxt.t - t) : 0; span = nxt ? Math.max(0.5, nxt.t - cur.t) : 1;
+    key = 'c' + chi;
+  } else {
+    const ni = ci >= 0 ? ci + 1 : S.clusters.findIndex(c => c.t > t);
+    cur = ccur || null; nxt = ni >= 0 ? S.clusters[ni] || null : null;
+    sa = M.clusterShape(cur); sb = M.clusterShape(nxt);
+    const nm = c => c ? c.notes.filter(n => n.s >= 0).map(n => M.noteName(n.p)).join(' ') : '–';
+    nameA = nm(cur); nameB = nxt ? nm(nxt) : 'Ende';
+    dt = nxt ? Math.max(0, nxt.t - t) : 0; span = nxt ? Math.max(0.2, nxt.t - (cur ? cur.t : t)) : 1;
+    key = 'n' + ci + '|' + ni;
+  }
+  $('gIn').textContent = nxt ? `in ${dt.toFixed(1).replace('.', ',')} s` : '';
+  $('gCount').style.width = nxt ? Math.min(100, (1 - dt / span) * 100) + '%' : '0%';
+  $('gnextCard').classList.toggle('soon', !!nxt && chordMode && dt < 1.2);
+  drawPreview(sb, playing && !!nxt && chordMode && dt < 1.2);
+  if (key === gripKey) return;
+  gripKey = key;
+  $('gNowName').textContent = nameA;
+  $('gNowDia').innerHTML = sa ? diagram(sa) : '';
+  $('gNextName').textContent = nameB;
+  $('gNextDia').innerHTML = sb ? diagram(sb) : '';
+  $('gNowSub').textContent = chordMode ? 'Akkord' : noteLine(sa, cur);
+  $('gNextSub').textContent = chordMode ? (nxt ? 'Akkord' : '') : noteLine(sb, nxt);
+  if (chordMode || !playing) for (const el of document.querySelectorAll('.gcard')) { el.classList.remove('swap'); void el.offsetWidth; el.classList.add('swap'); }
+  const hints = moveHints(sa, sb);
+  $('gMove').innerHTML = hints.length ? hints.map(h => `<li class="${h.c}">${esc(h.t)}</li>`).join('') : '<li>Kein Wechsel</li>';
+  drawGrip(sa);
+}
 // ---------- Notenbahn ----------
 const hw = $('hw'), hctx = hw.getContext('2d');
 let hwDirty = true, hwW = 0, hwH = 0;
@@ -607,14 +736,32 @@ $('copy').addEventListener('click', async () => {
 // ---------- Lernen ----------
 const L = { on: false, list: [], i: 0, mic: null, an: null, buf: null, fbuf: null, stable: 0, raf: 0, mute: 0, t0: 0, hits: 0, trainer: false, round: 0 };
 const canMic = !!(navigator.mediaDevices?.getUserMedia) && !window.claude;
+function chordStep(ch) {
+  const sh = shapeOf(ch); if (!sh) return null;
+  const open = M.TUNINGS[S.tuning].open;
+  const notes = sh.frets.map((f, s) => (f >= 0 ? { s, f, p: open[s] + f, fi: sh.fingers[s], t: ch.t, d: 1, a: 0.7 } : null)).filter(Boolean);
+  return { t: ch.t, end: ch.end, notes, shape: sh, label: ch.name };
+}
+function startGrips() {
+  const a = loopStart(), b = loopEnd();
+  const list = S.chords.filter(c => c.end > a && c.t < b).map(chordStep).filter(Boolean);
+  startLearn(list, 'grips');
+}
+function startChordDrill(name) {
+  const ch = S.chords.find(c => c.name === name); if (!ch) return;
+  const st = chordStep(ch); if (!st) return;
+  startLearn([1, 2, 3, 4].map(() => ({ ...st })), 'drill');
+}
 function learnRange() {
   const a = loopStart(), b = loopEnd();
   return S.clusters.filter(c => c.t >= a - 0.01 && c.t < b && c.notes.some(n => n.s >= 0));
 }
-async function startLearn() {
+async function startLearn(list, mode) {
   if (L.trainer) stopTrainer();
   stopPlayback();
-  L.list = learnRange();
+  L.mode = Array.isArray(list) ? mode : 'notes';
+  L.list = Array.isArray(list) ? list : learnRange();
+  L.needRelease = false;
   if (!L.list.length) return;
   L.on = true; L.i = 0; L.hits = 0; L.t0 = Date.now();
   $('lpanel').hidden = false; $('lpanel').classList.remove('done');
@@ -636,7 +783,7 @@ async function startLearn() {
   if (L.mic && !L.raf) listen();
 }
 function stopLearn() {
-  L.on = false; $('lpanel').hidden = true; $('learn').appendChild($('lpanel')); $('lStart').textContent = 'Schritt für Schritt üben';
+  L.on = false; L.cur = null; gripKey = ''; $('lpanel').hidden = true; $('learn').appendChild($('lpanel')); $('lStart').textContent = 'Schritt für Schritt üben';
   cancelAnimationFrame(L.raf); L.raf = 0;
   if (L.mic) { L.mic.getTracks().forEach(t => t.stop()); L.mic = null; }
 }
@@ -644,22 +791,27 @@ function showStep() {
   const c = L.list[L.i];
   if (!c) return;
   seek(c.t + 0.001);
-  $('lPos').textContent = `Ton ${L.i + 1} von ${L.list.length}`;
+  L.cur = c; gripKey = '';
+  $('lPos').textContent = L.mode === 'drill' ? `${c.label} greifen · ${L.i + 1} von ${L.list.length}` : L.mode === 'grips' ? `Griff ${L.i + 1} von ${L.list.length}: ${c.label}` : `Ton ${L.i + 1} von ${L.list.length}`;
   $('lProg').style.width = (L.i / L.list.length * 100) + '%';
   const ns = c.notes.filter(n => n.s >= 0);
-  $('lHint').textContent = ns.length > 1 ? `Greif ${ns.length} Töne zusammen und schlag sie an.` : (L.mic ? 'Spiel den markierten Ton. Ich höre zu.' : 'Spiel den markierten Ton und tippe dann auf Weiter.');
+  const how = ns.length === 1 ? `${ns[0].f === 0 ? 'Leere' : 'Finger ' + ns[0].fi + ' auf'} ${6 - ns[0].s}. Saite${ns[0].f ? ', Bund ' + ns[0].f : ''}${ns[0].bend ? ', dann hochziehen (Bending)' : ''}. ` : '';
+  $('lHint').textContent = L.mode === 'drill' ? (L.i ? 'Loslassen, Hand kurz weg, und noch einmal greifen und anschlagen.' : 'Greif den Akkord wie gezeigt und schlag alle markierten Saiten an.')
+    : L.mode === 'grips' ? 'Greif den Akkord und schlag an. Die Pfeile zeigen dir, wie du umgreifst.'
+    : how + (ns.length > 1 ? `Greif ${ns.length} Töne zusammen und schlag sie an.` : (L.mic ? 'Ich höre zu.' : 'Dann auf Weiter tippen.'));
+  if (L.mode !== 'notes') seek(Math.min(c.t + 0.05, (c.end ?? c.t + 0.1) - 0.01));
   L.stable = 0;
 }
 function step(d) {
   L.i = Math.max(0, Math.min(L.list.length - 1, L.i + d)); showStep();
 }
 function hit() {
-  L.hits++;
+  L.hits++; L.needRelease = L.mode !== 'notes';
   const p = $('lpanel'); p.classList.remove('hit'); void p.offsetWidth; p.classList.add('hit');
   const fb = $('fb'); fb.classList.remove('hitflash'); void fb.offsetWidth; fb.classList.add('hitflash');
   if (L.i >= L.list.length - 1) {
     const secs = Math.round((Date.now() - L.t0) / 1000);
-    $('lPos').textContent = 'Geschafft!';
+    $('lPos').textContent = L.mode === 'drill' ? `${L.cur.label} sitzt!` : 'Geschafft!';
     $('lHint').textContent = `${L.list.length} Töne in ${M.fmtTime(secs)}. Jetzt mit dem Tempo-Trainer im Zusammenhang üben?`;
     $('lProg').style.width = '100%';
     p.classList.add('done');
@@ -714,6 +866,7 @@ function listen() {
   const { rms, f } = detectPitch(L.buf, sr);
   $('lLevel').style.width = Math.min(100, rms * 900) + '%';
   if (performance.now() < L.mute || $('lpanel').classList.contains('done')) return;
+  if (L.needRelease) { if (rms < 0.006) { L.rel = (L.rel || 0) + 1; if (L.rel > 5) { L.needRelease = false; L.rel = 0; } } else L.rel = 0; return; }
   const c = L.list[L.i]; if (!c) return;
   const ns = c.notes.filter(n => n.s >= 0);
   let ok = false;
@@ -760,12 +913,34 @@ function setRate(r) {
   if (hasAudio()) audio.playbackRate = r; else { posStart = t; clockStart = actx ? actx.currentTime : 0; }
   resetPtr(t);
 }
-$('lStart').addEventListener('click', startLearn);
+$('lStart').addEventListener('click', () => startLearn());
+$('gStart').addEventListener('click', startGrips);
 $('lStop').addEventListener('click', stopLearn);
 $('lPrev').addEventListener('click', () => step(-1));
 $('lNext').addEventListener('click', () => (L.i >= L.list.length - 1 ? hit() : step(1)));
 $('lPlay').addEventListener('click', playRef);
 $('tStart').addEventListener('click', () => (L.trainer ? stopTrainer() : startTrainer()));
+
+
+// ---------- Auswahl: Riff, Solo, Akkordfolge oder einzelner Akkord ----------
+function renderParts() {
+  S.parts = M.segmentParts(S.clusters, S.chords);
+  $('pick').hidden = !S.parts.length;
+  $('parts').innerHTML = `<button class="pchip" data-all="1"><b>Ganzer Song</b><small>${M.fmtTime(0)}–${M.fmtTime(S.duration)}</small></button>` +
+    S.parts.map((p, i) => `<button class="pchip ${p.type}" data-p="${i}"><b>${esc(p.label)}</b><small>${M.fmtTime(p.t)}–${M.fmtTime(p.end)}${p.names.length ? ' · ' + esc(p.names.slice(0, 4).join(' ')) : ''}</small></button>`).join('');
+  const uniq = [...new Map(S.chords.map(c => [c.name, c])).values()];
+  $('pchords').innerHTML = uniq.length ? uniq.map(c => `<button class="pchip cd" data-c="${esc(c.name)}"><b>${esc(c.name)}</b></button>`).join('') : '<small>Keine Akkorde erkannt.</small>';
+}
+function selectPart(el) {
+  document.querySelectorAll('#parts .pchip').forEach(b => b.classList.toggle('sel', b === el));
+  if (el.dataset.all) { $('from').value = 0; $('to').value = ''; $('lSub').textContent = 'Gewählt: ganzer Song'; seek(0); return; }
+  const p = S.parts[+el.dataset.p];
+  $('from').value = Math.max(0, p.t - 0.1).toFixed(1); $('to').value = p.end.toFixed(1);
+  $('lSub').textContent = `Gewählt: ${p.label} (${M.fmtTime(p.t)}–${M.fmtTime(p.end)}). ` + (p.type === 'chord' ? 'Tipp: „Griffe üben“.' : 'Tipp: „Schritt für Schritt üben“.');
+  seek(p.t);
+}
+$('parts').addEventListener('click', e => { const b = e.target.closest('.pchip'); if (b) { if (L.on) stopLearn(); if (L.trainer) stopTrainer(); selectPart(b); } });
+$('pchords').addEventListener('click', e => { const b = e.target.closest('.pchip'); if (b) startChordDrill(b.dataset.c); });
 
 // ---------- Datei laden ----------
 async function openFile(file) {
@@ -779,7 +954,8 @@ async function openFile(file) {
     setStatus(true, 'Diese Datei konnte nicht gelesen werden. Versuch MP3, WAV oder M4A.', 0); return;
   }
   if (S.audioUrl) URL.revokeObjectURL(S.audioUrl);
-  S.audioUrl = URL.createObjectURL(file); S.guitarBlob = null; audioOffset = 0; $('guitarOnly').checked = false; $('guitarOnly').disabled = true;
+  if (canIsolate) $('guitarWrap').hidden = false;
+  S.audioUrl = URL.createObjectURL(file); S.guitarBlob = null; audioOffset = 0; $('guitarOnly').checked = false;
   audio.src = S.audioUrl;
   S.title = (file.name || 'Aufnahme').replace(/\.[^.]+$/, '');
   $('rname').value = S.title;
@@ -866,7 +1042,8 @@ async function loadDemoInner() {
   const blob = wavBlob(samples, sr);
   S.decoded = await decode(await blob.arrayBuffer());
   if (S.audioUrl) URL.revokeObjectURL(S.audioUrl);
-  S.audioUrl = URL.createObjectURL(blob); audio.src = S.audioUrl; S.guitarBlob = null; audioOffset = 0; $('guitarOnly').checked = false; $('guitarOnly').disabled = true;
+  if (canIsolate) $('guitarWrap').hidden = false;
+  S.audioUrl = URL.createObjectURL(blob); audio.src = S.audioUrl; S.guitarBlob = null; audioOffset = 0; $('guitarOnly').checked = false;
   S.title = 'Beispiel-Riff (synthetisch erzeugt)';
   $('rname').value = ''; $('from').value = 0; $('to').value = ''; tunSel.value = 'standard';
   $('origWrap').hidden = false;
@@ -977,7 +1154,7 @@ $('lib').addEventListener('click', async e => {
     const r = lib.find(x => x.id === o.dataset.open); if (!r) return;
     stopPlayback();
     if (S.audioUrl) URL.revokeObjectURL(S.audioUrl);
-    S.audioUrl = null; audio.removeAttribute('src'); S.guitarBlob = null; audioOffset = 0; $('guitarOnly').checked = false; $('guitarOnly').disabled = true; S.decoded = null; posStart = 0;
+    S.audioUrl = null; audio.removeAttribute('src'); S.guitarBlob = null; audioOffset = 0; $('guitarOnly').checked = false; $('guitarWrap').hidden = true; S.decoded = null; posStart = 0;
     $('synth').checked = true; $('origWrap').hidden = true;
     $('from').value = 0; $('to').value = '';
     S.savedId = r.id; $('rname').value = r.name;

@@ -356,3 +356,84 @@ export function tabToText(tab) {
     return rows.join('\n');
   }).join('\n\n');
 }
+
+// ---------- Fingersatz für Riffs und Solos ----------
+// Hand-Lage (Bund unter dem Zeigefinger) wandert nur, wenn ein Ton nicht mehr in die 4-Bund-Lage passt.
+export function assignFingers(clusters) {
+  let pos = null;
+  for (const c of clusters) {
+    const ns = c.notes.filter(n => n.s >= 0);
+    const fr = ns.filter(n => n.f > 0).map(n => n.f);
+    if (!fr.length) { ns.forEach(n => { n.fi = 0; }); c.pos = pos; continue; }
+    const mn = Math.min(...fr), mx = Math.max(...fr);
+    if (ns.length >= 3) {
+      const frets = [-1, -1, -1, -1, -1, -1]; ns.forEach(n => { frets[n.s] = n.f; });
+      const fi = fingersFor(frets); ns.forEach(n => { n.fi = fi[n.s]; });
+      pos = mn; c.pos = pos; continue;
+    }
+    if (pos == null || mn < pos || mx > pos + 3) {
+      if (mx - mn > 3 || pos == null || mn < pos) pos = mn;
+      else pos = mx - 3;
+      pos = Math.max(1, pos);
+    }
+    c.pos = pos;
+    ns.forEach(n => { n.fi = n.f === 0 ? 0 : Math.max(1, Math.min(4, n.f - pos + 1)); });
+  }
+  return clusters;
+}
+
+// Anschlag als "Griff" (gleiches Format wie Akkordgriffe)
+export function clusterShape(c) {
+  if (!c) return null;
+  const frets = [-1, -1, -1, -1, -1, -1], fingers = [0, 0, 0, 0, 0, 0];
+  let any = false;
+  c.notes.forEach(n => { if (n.s >= 0) { frets[n.s] = n.f; fingers[n.s] = n.fi || 0; any = true; } });
+  return any ? { frets, fingers, riff: true } : null;
+}
+
+// ---------- Song in Teile zerlegen: Riff, Solo, Akkorde ----------
+export function segmentParts(clusters, chords) {
+  const cs = clusters.filter(c => c.notes.some(n => n.s >= 0));
+  if (!cs.length) return [];
+  // Akkord = mindestens 3 verschiedene Tonnamen innerhalb von ~120 ms (Anschlag), Obertöne zählen so kaum.
+  // Einzeltöne: hoch (ab D4 oder ab Bund 7) = Solo, sonst Riff.
+  const raw = cs.map((c, i) => {
+    const pcs = new Set();
+    for (let j = i; j < cs.length && cs[j].t < c.t + 0.12; j++) cs[j].notes.forEach(n => n.s >= 0 && pcs.add(n.p % 12));
+    if (pcs.size >= 3) return 'chord';
+    const ns = c.notes.filter(n => n.s >= 0), top = ns.reduce((a, n) => (n.p > a.p ? n : a));
+    return top.p >= 62 || top.f >= 7 ? 'solo' : 'riff';
+  });
+  // Nachklang/Obertöne direkt nach einem Akkordanschlag gehören zum Akkord
+  for (let i = 1; i < cs.length; i++) if (raw[i] !== 'chord' && raw[i - 1] === 'chord' && cs[i].t - cs[i - 1].t < 0.2) raw[i] = 'chord+';
+  const kind = raw.map((_, i) => {
+    const cnt = { chord: 0, solo: 0, riff: 0 };
+    for (let j = Math.max(0, i - 3); j <= Math.min(raw.length - 1, i + 3); j++) cnt[raw[j] === 'chord+' ? 'chord' : raw[j]] += raw[j] === 'chord' ? 1.6 : 1;
+    return Object.entries(cnt).sort((x, y) => y[1] - x[1])[0][0];
+  });
+  let parts = [];
+  cs.forEach((c, i) => {
+    const last = parts[parts.length - 1];
+    if (last && last.k === kind[i] && c.t - last.lastT < 1.6) { last.items.push(c); last.lastT = c.t; last.end = Math.max(last.end, c.end); }
+    else parts.push({ k: kind[i], items: [c], t: c.t, lastT: c.t, end: c.end });
+  });
+  // kurze Stücke an den Nachbarn hängen
+  for (let pass = 0; pass < 2; pass++) {
+    const out = [];
+    for (const s of parts) {
+      const short = s.end - s.t < 1.5 || s.items.length < 3;
+      const prev = out[out.length - 1];
+      if ((short || (prev && prev.k === s.k && s.t - prev.lastT < 1.6)) && prev) { prev.items.push(...s.items); prev.end = Math.max(prev.end, s.end); prev.lastT = s.lastT; }
+      else out.push(s);
+    }
+    parts = out;
+  }
+  const count = { riff: 0, solo: 0, chord: 0 };
+  return parts.map(s => {
+    const type = s.k;
+    count[type]++;
+    const label = { riff: 'Riff', solo: 'Solo', chord: 'Akkorde' }[type] + ' ' + count[type];
+    const names = type === 'chord' ? [...new Set(chords.filter(c => c.end > s.t && c.t < s.end).map(c => c.name))] : [];
+    return { type, label, t: s.t, end: s.end + 0.2, n: s.items.length, names };
+  });
+}
