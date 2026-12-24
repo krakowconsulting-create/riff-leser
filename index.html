@@ -334,6 +334,32 @@ body.focus #ppanel{order:4;margin:12px 0}
 .howto summary{cursor:pointer;font-weight:600;min-height:28px}
 .howto ol{padding-left:20px;margin:8px 0}.howto li{margin:6px 0}
 .howto code{background:light-dark(#efe3d1,#2e231b);padding:1px 5px;border-radius:5px;font-size:14px}
+
+/* Anschlag-Leiste */
+.lmic{flex-basis:100%;font-size:14px}
+.lmic.ok{color:#5fd3b0}.lmic.bad{color:#ffd36b}
+.lmic button{min-height:34px;margin-left:8px;padding:0 10px;font-size:14px}
+#lNext.small{min-height:36px;font-size:14px;background:transparent;border-color:#5a4030;color:#cbbba5}
+.fb .xmark{stroke:#ff6a4a;stroke-width:3;stroke-linecap:round}
+
+/* Korpus-Ansicht (Anschlaghand) */
+.body{position:relative;margin-top:8px;border-radius:14px;overflow:hidden;background:#140c08;border:1px solid #4a3326}
+.body .bsvg{max-height:300px}
+.bsvg{display:block;width:100%;height:auto}
+.bdir{display:flex;align-items:center;gap:10px;padding:8px 10px;background:#21150f;border-bottom:1px solid #4a3326;color:#fff;font:700 20px "Barlow Condensed",sans-serif;line-height:1.05}
+.bdir b{display:inline-grid;place-items:center;width:34px;height:34px;border-radius:50%;background:var(--acc);font-size:22px}
+.bdir.up b{background:#6fb1ff}.bdir.one b{background:#5fd3b0;color:#1a0f0a}
+.bdir small{display:block;font:400 12px Barlow,sans-serif;color:#d8c8b2}
+.bsvg .bs{transition:opacity .25s}
+.bsvg .bs.off{opacity:.28}
+.bsvg .bs.pl{animation:vib .09s linear 7 alternate}
+@keyframes vib{from{transform:translateY(-1.6px)}to{transform:translateY(1.6px)}}
+.bsvg .bglow{opacity:0}
+.bsvg .bglow.pl{animation:bglow .7s ease-out}
+@keyframes bglow{0%{opacity:.95}100%{opacity:0}}
+.bsvg #bPick{filter:drop-shadow(0 4px 6px rgba(0,0,0,.6))}
+.bsvg .bx{stroke:#ff6a4a;stroke-width:4;stroke-linecap:round}
+@media (prefers-reduced-motion:reduce){.bsvg .bs.pl,.bsvg .bglow.pl{animation:none}}
 </style>
 </head>
 <body>
@@ -396,6 +422,10 @@ body.focus #ppanel{order:4;margin:12px 0}
     <div class="fbstage">
     <div class="tip" id="tip" hidden role="status" aria-live="polite"><button class="tipx" id="tipx" aria-label="Tipp schließen">×</button><span class="tiph">Tipp</span><span id="tipText"></span><i class="b1"></i><i class="b2"></i></div>
     <div class="fbwrap"><svg class="fb" id="fb" viewBox="0 0 1000 190" role="img" aria-label="Griffbrett mit den aktuell gespielten Tönen"></svg></div>
+    <div class="body" id="strike" hidden>
+      <div class="bdir" id="bDir" aria-live="polite"></div>
+      <svg class="bsvg" id="bsvg" viewBox="0 0 600 240" role="img" aria-label="Anschlagbereich der Gitarre: welche Saiten du anschlägst und in welche Richtung"></svg>
+    </div>
     </div>
     <div class="hwhead"><b>Notenbahn</b><span>Die Zahlen sind die Bünde. Wischen zum Spulen.</span></div>
     <canvas class="hw" id="hw" aria-label="Notenbahn: kommende Töne pro Saite"></canvas>
@@ -446,6 +476,7 @@ body.focus #ppanel{order:4;margin:12px 0}
           <span id="lHint">Spiel den markierten Ton.</span>
           <span class="lmeter" aria-hidden="true"><i id="lLevel"></i></span>
           <span id="lHeard"></span>
+          <span class="lmic" id="lMic"></span>
         </div>
         <div class="lprog"><i id="lProg"></i></div>
         <div class="lbtns">

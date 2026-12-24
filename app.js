@@ -225,7 +225,8 @@ function loadResult({ notes, duration, tuning, title }) {
   S.clusters.forEach(c => c.notes.forEach(n => { n.bend = n.bend || 0; }));
   S.chords = M.detectChords(notes, duration);
   S.chords.forEach(ch => { ch.strings = M.stringsIn(S.clusters, ch.t, ch.end); });
-  S.clusters.forEach(c => { c.strum = M.strumInfo(c); c.notes.forEach(n => { if (n.f === 0) n.bend = 0; }); });
+  markPlucks(S.clusters);
+  S.clusters.forEach(c => { c.strum = c.pluck ? null : M.strumInfo(c); c.notes.forEach(n => { if (n.f === 0) n.bend = 0; }); });
   $('nowTitle').textContent = S.title;
   $('seek').max = duration; $('seek').value = 0;
   if (typeof L !== 'undefined') { if (L.on) stopLearn(); if (L.trainer) stopTrainer(); } if (typeof P !== 'undefined' && (P.on || !$('ppanel').hidden)) stopPlay();
@@ -239,7 +240,7 @@ function loadResult({ notes, duration, tuning, title }) {
 }
 
 // ---------- Griffbrett ----------
-const FB = { W: 1000, H: 190, nut: 46, frets: 15, top: 22, bot: 168 };
+const FB = { W: 1000, H: 190, nut: 92, frets: 15, top: 22, bot: 168 };
 const fx = f => {
   const L = FB.W - FB.nut - 14, k = 1 - 2 ** (-FB.frets / 12);
   return FB.nut + L * (1 - 2 ** (-f / 12)) / k;
@@ -268,6 +269,7 @@ function drawFretboard() {
 const SCOL = ['#c58bff', '#6fb1ff', '#5fd3b0', '#ffd36b', '#ffa24c', '#ff6a4a'];
 const dotX = f => (f === 0 ? FB.nut - 20 : (fx(f) + fx(f - 1)) / 2);
 function drawDots(c, next) {
+  const sc = typeof L !== 'undefined' && L.on && L.cur ? L.cur : c;
   if (typeof L !== 'undefined' && L.on && L.mode !== 'notes') c = next = null;
   const dots = c ? c.notes.filter(n => n.s >= 0).map(n => {
     const col = SCOL[n.s], x = dotX(n.f), y = sy(n.s);
@@ -276,7 +278,7 @@ function drawDots(c, next) {
       `<text x="${x}" y="${y + 5}" fill="#1a0f0a" font-size="13" font-weight="700" text-anchor="middle" font-family="Barlow">${esc(M.noteName(n.p))}</text></g></g>`;
   }).join('') : '';
   drawTechMarks(c);
-  drawStrum(c);
+  drawStrum(sc);
   const nx = next ? next.notes.filter(n => n.s >= 0).map(n =>
     `<circle cx="${dotX(n.f)}" cy="${sy(n.s)}" r="12" fill="none" stroke="#efe4d0" stroke-width="2" stroke-dasharray="4 3" opacity=".7"/>`).join('') : '';
   $('fbDots').innerHTML = dots; if (!S.chords.length) $('fbNext').innerHTML = nx;
@@ -558,19 +560,158 @@ function drawTechMarks(c) {
     return '';
   }).join('');
 }
-function drawStrum(c) {
+// Geschlagen oder gezupft? Aus dem Audio nur schätzbar:
+// Akkord mit übersprungenen Saiten -> gezupft; Einzeltöne, die über mehrere Saiten springen und weiterklingen -> Zupfmuster (Arpeggio)
+function markPlucks(cl) {
+  cl.forEach(c => { c.pluck = false; });
+  cl.forEach(c => {
+    const ss = [...new Set(c.notes.filter(n => n.s >= 0).map(n => n.s))].sort((a, b) => a - b);
+    if (ss.length >= 2 && ss.some((x, i) => i && x - ss[i - 1] >= 2)) c.pluck = true;
+  });
+  const single = c => c.notes.filter(n => n.s >= 0).length === 1;
+  for (let i = 0; i + 3 < cl.length; i++) {
+    const w = cl.slice(i, i + 4);
+    if (!w.every(single) || w[3].t - w[0].t > 1.4) continue;
+    const n = w.map(c => c.notes.find(x => x.s >= 0));
+    const strings = new Set(n.map(x => x.s));
+    let ring = 0, jump = 0;
+    for (let k = 1; k < 4; k++) { if (n[k - 1].t + n[k - 1].d > n[k].t + 0.03) ring++; jump = Math.max(jump, Math.abs(n[k].s - n[k - 1].s)); }
+    if (strings.size >= 3 && ring >= 2 && jump >= 2) w.forEach(c => { c.pluck = true; });
+  }
+}
+const PIMA = s => (s <= 2 ? 'p' : s === 3 ? 'i' : s === 4 ? 'm' : 'a');
+const PIMA_NAME = { p: 'Daumen', i: 'Zeigefinger', m: 'Mittelfinger', a: 'Ringfinger' };
+function strikeOf(c) {
+  if (!c) return null;
+  const strings = [...new Set(c.notes.filter(n => n.s >= 0).map(n => n.s))].sort((a, b) => a - b);
+  if (!strings.length) return null;
+  let dir = c.strum?.dir || null;
+  let pluck = !!c.pluck;
+  if (!pluck && c.end != null && !c.notes.some(n => n.d)) { const inR = S.clusters.filter(x => x.t >= c.t - 0.02 && x.t < c.end); pluck = inR.length > 1 && inR.filter(x => x.pluck).length / inR.length > 0.5; }
+  if (pluck) return { strings, lo: strings[0], hi: strings[strings.length - 1], dir: 'pluck' };
+  if (!dir && strings.length >= 2) {
+    // Akkord-Schritt: Richtung vom erkannten Anschlag in der Nähe übernehmen
+    const near = S.clusters.filter(x => x.strum && Math.abs(x.t - c.t) < 0.6).sort((x, y) => Math.abs(x.t - c.t) - Math.abs(y.t - c.t))[0];
+    dir = near ? near.strum.dir : strings.length >= 3 ? 'down?' : null;
+  }
+  return { strings, lo: strings[0], hi: strings[strings.length - 1], dir };
+}
+let strikeKey = '', bodyDrawn = false, pickAnim = 0;
+const BY = s => 42 + (5 - s) * 31; // gleiche Reihenfolge wie das Griffbrett: hohe e-Saite oben
+const BX = { pick: 330, fing: 360, x: 112 };
+function drawBody() {
+  const labs = M.stringLabels(M.TUNINGS[S.tuning].open);
+  let h = `<defs>
+    <radialGradient id="bWood" cx="70%" cy="35%" r="95%"><stop offset="0" stop-color="#d0632a"/><stop offset=".45" stop-color="#7a240f"/><stop offset="1" stop-color="#1c0906"/></radialGradient>
+    <linearGradient id="bGloss" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".25"/><stop offset=".55" stop-color="#fff" stop-opacity="0"/></linearGradient>
+    <linearGradient id="bChrome" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f4f4f4"/><stop offset=".5" stop-color="#9a9a9a"/><stop offset="1" stop-color="#e0e0e0"/></linearGradient>
+    <filter id="bBlur"><feGaussianBlur stdDeviation="3"/></filter>
+  </defs>
+  <rect width="600" height="240" fill="#140c08"/>
+  <path d="M60 -10 C200 -24 330 2 420 -4 C520 -10 610 8 610 8 V250 C520 232 420 254 330 244 C220 232 140 256 60 250 Z" fill="url(#bWood)"/>
+  <path d="M60 -10 C200 -24 330 2 420 -4 C520 -10 610 8 610 8 V100 C430 80 250 100 60 82 Z" fill="url(#bGloss)"/>
+  <rect x="0" y="22" width="92" height="196" rx="6" fill="#2a1a12"/>
+  <line x1="40" x2="40" y1="22" y2="218" stroke="#b9b2a6" stroke-width="3"/><line x1="84" x2="84" y1="22" y2="218" stroke="#b9b2a6" stroke-width="3"/>`;
+  for (const x of [190, 410]) {
+    h += `<rect x="${x}" y="24" width="64" height="192" rx="10" fill="#0c0c0c" stroke="#3a3a3a" stroke-width="2"/>`;
+    for (let s = 0; s < 6; s++) for (const dx of [18, 46]) h += `<circle cx="${x + dx}" cy="${BY(s)}" r="4.5" fill="url(#bChrome)"/>`;
+  }
+  h += `<rect x="514" y="28" width="16" height="184" rx="5" fill="url(#bChrome)"/><rect x="560" y="22" width="26" height="196" rx="8" fill="url(#bChrome)"/>`;
+  h += `<text x="${BX.pick}" y="234" fill="#f1d9c0" opacity=".6" font-size="12" text-anchor="middle" font-family="Barlow">hier anschlagen</text>`;
+  for (let s = 0; s < 6; s++) {
+    const y = BY(s), w = 1.4 + (5 - s) * 0.45;
+    h += `<line class="bglow" id="bg${s}" x1="0" x2="580" y1="${y}" y2="${y}" stroke="${SCOL[s]}" stroke-width="${w + 9}" filter="url(#bBlur)"/>`;
+    h += `<g class="bs" id="bs${s}"><line x1="0" x2="580" y1="${y}" y2="${y}" stroke="#e9dcc4" stroke-width="${w}"/><line class="bcol" x1="92" x2="570" y1="${y}" y2="${y}" stroke="${SCOL[s]}" stroke-width="${w + 1.5}" opacity="0"/></g>`;
+    h += `<g id="bm${s}"></g><text x="18" y="${y + 6}" fill="#efe4d0" font-size="17" font-weight="700" font-family="Barlow" text-anchor="middle">${esc(labs[s])}</text>`;
+  }
+  h += `<g id="bFing"></g>`;
+  h += `<g id="bTrail"></g><g id="bPick"><path d="M0 -26 C19 -26 26 -12 22 0 C17 15 7 26 0 29 C-7 26 -17 15 -22 0 C-26 -12 -19 -26 0 -26 Z" fill="#e0452b" stroke="#fff" stroke-width="2.5"/><path d="M-10 -15 C-3 -19 5 -19 10 -13" stroke="#fff" stroke-opacity=".5" stroke-width="3" fill="none" stroke-linecap="round"/></g>`;
+  $('bsvg').innerHTML = h; bodyDrawn = true;
+}
+function renderStrike(st) {
+  const box = $('strike'); if (!box) return;
+  if (!st) { box.hidden = true; strikeKey = ''; return; }
+  if (!bodyDrawn) drawBody();
+  box.hidden = false;
+  const key = st.strings.join() + st.dir;
+  const up = st.dir === 'up', one = st.strings.length === 1 && st.dir !== 'pluck', pl = st.dir === 'pluck';
+  $('bFing').innerHTML = pl ? st.strings.map(x => `<g class="bf" data-s="${x}" transform="translate(${BX.fing} ${BY(x) - 20})"><circle r="15" fill="#fff3e0" stroke="${SCOL[x]}" stroke-width="4"/><text y="6" text-anchor="middle" font-size="18" font-weight="700" fill="#2b1b13" font-family="Barlow">${PIMA(x)}</text></g>`).join('') : '';
+  $('bPick').style.opacity = pl ? '0' : '1';
+  if (pl) {
+    const used = [...new Set(st.strings.map(PIMA))];
+    $('bDir').className = 'bdir one';
+    $('bDir').innerHTML = `<b aria-hidden="true">✋</b><span>Zupfen (geschätzt)<small>${used.map(f => f + ' = ' + PIMA_NAME[f]).join(' · ')}</small></span>`;
+  } else {
+  $('bDir').className = 'bdir' + (up ? ' up' : '') + (one ? ' one' : '');
+  $('bDir').innerHTML = `<b aria-hidden="true">${one ? '•' : up ? '↑' : '↓'}</b><span>${one ? `${6 - st.strings[0]}. Saite anschlagen` : up ? 'Aufschlag' : 'Abschlag'}<small>${one ? 'nur diese eine' : `Saite ${6 - st.lo} bis ${6 - st.hi}, Plektrum ${up ? 'nach oben' : 'zum Boden'}${st.dir === 'down?' ? ' (geschätzt)' : ''}`}</small></span>`;
+  }
+  for (let s = 0; s < 6; s++) {
+    const on = st.strings.includes(s), y = BY(s);
+    $('bs' + s).classList.toggle('off', !on);
+    $('bs' + s).querySelector('.bcol').setAttribute('opacity', on ? '1' : '0');
+    $('bm' + s).innerHTML = on ? '' : `<g class="bx"><line x1="${BX.x - 9}" y1="${y - 9}" x2="${BX.x + 9}" y2="${y + 9}"/><line x1="${BX.x + 9}" y1="${y - 9}" x2="${BX.x - 9}" y2="${y + 9}"/></g>`;
+  }
+  if (key !== strikeKey) { strikeKey = key; sweepStrike(st); }
+}
+// Plektrum fährt durch die angeschlagenen Saiten, jede Saite schwingt, wenn es vorbeikommt
+function sweepStrike(st) {
+  if (!bodyDrawn) return;
+  cancelAnimationFrame(pickAnim);
+  if (st.dir === 'pluck') {
+    // Finger zupfen: kurz in die Saite und zurück, Bass (Daumen) zuerst, dann die anderen
+    st.strings.slice().sort((a, b) => a - b).forEach((s0, k) => setTimeout(() => {
+      const f = document.querySelector(`#bFing .bf[data-s="${s0}"]`);
+      if (f) { f.animate([{ transform: `translate(${BX.fing}px,${BY(s0) - 20}px)` }, { transform: `translate(${BX.fing - 8}px,${BY(s0) - 3}px)` }, { transform: `translate(${BX.fing + 8}px,${BY(s0) - 28}px)` }, { transform: `translate(${BX.fing}px,${BY(s0) - 20}px)` }], { duration: 380, easing: 'ease-out' }); }
+      setTimeout(() => { for (const id of ['bs' + s0, 'bg' + s0]) { const el = $(id); el.classList.remove('pl'); void el.getBBox(); el.classList.add('pl'); } }, 120);
+    }, k * 90));
+    return;
+  }
+  const order = st.strings.slice().sort((a, b) => a - b); // tiefe E zuerst = Abschlag
+  if (st.dir === 'up') order.reverse();
+  const y0 = BY(order[0]) + (BY(order[0]) > BY(order[order.length - 1]) ? 26 : -26) * (order.length > 1 ? 1 : 0) + (order.length > 1 ? 0 : -40);
+  const y1 = order.length > 1 ? BY(order[order.length - 1]) + (BY(order[order.length - 1]) > BY(order[0]) ? 26 : -26) : BY(order[0]) + 6;
+  const dur = order.length > 1 ? 180 + order.length * 45 : 260, x = BX.pick, t0 = performance.now(), hitDone = new Set();
+  const pick = $('bPick'), trail = $('bTrail');
+  const red = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const frame = now2 => {
+    const k = Math.min(1, (now2 - t0) / dur), e = k < .5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2, y = red ? y1 : y0 + (y1 - y0) * e;
+    pick.setAttribute('transform', `translate(${x} ${y}) rotate(${order.length > 1 ? (y1 > y0 ? 18 : -18) : 0})`);
+    trail.innerHTML = red ? '' : `<path d="M${x - 14} ${y0} L${x + 14} ${y0} L${x + 6} ${y} L${x - 6} ${y} Z" fill="#ffd36b" opacity="${0.35 * (1 - k)}"/>`;
+    for (const s of order) if (!hitDone.has(s) && ((y1 > y0 && y >= BY(s)) || (y1 < y0 && y <= BY(s)) || (order.length === 1 && k > .7))) {
+      hitDone.add(s);
+      for (const id of ['bs' + s, 'bg' + s]) { const el = $(id); el.classList.remove('pl'); void el.getBBox(); el.classList.add('pl'); }
+    }
+    if (k < 1) pickAnim = requestAnimationFrame(frame);
+    else setTimeout(() => { trail.innerHTML = ''; }, 120);
+  };
+  pickAnim = requestAnimationFrame(frame);
+}
+window.__strike = { renderStrike, sweepStrike, markPlucks };
+// im Lernmodus die Anschlag-Bewegung alle 2,5 s wiederholen, damit man sie nicht verpasst
+setInterval(() => { if (L.on && L.cur && !playing) { const st = strikeOf(L.cur); if (st) { sweepStrike(st); drawStrum(L.cur, true); } } }, 2500);
+function drawStrum(c, again) {
   const g = $('fbStrum'); if (!g) return;
-  const st = c?.strum;
-  for (let s = 0; s < 6; s++) $('str' + s)?.classList.toggle('dim', !!st && (s < st.lo || s > st.hi));
+  const st = c ? (c.strum || strikeOf(c)) : null;
+  if (!again) renderStrike(c ? strikeOf(c) : null);
+  for (let s = 0; s < 6; s++) $('str' + s)?.classList.toggle('dim', !!st && !st.strings.includes(s));
   if (!st) { g.innerHTML = ''; return; }
-  const yA = sy(st.dir === 'up' ? st.hi : st.lo), yB = sy(st.dir === 'up' ? st.lo : st.hi), x = FB.nut + 14;
-  // Welle: die angeschlagenen Saiten leuchten nacheinander in Anschlagrichtung auf
+  // links vom Sattel: Kreis = anschlagen, X = nicht spielen
+  let marks = '';
+  for (let s = 0; s < 6; s++) {
+    const y = sy(s), x = 31;
+    marks += st.strings.includes(s) ? `<circle cx="${x}" cy="${y}" r="7" fill="${SCOL[s]}" stroke="#fff" stroke-width="1.5"/>` : `<g class="xmark"><line x1="${x - 6}" y1="${y - 6}" x2="${x + 6}" y2="${y + 6}"/><line x1="${x + 6}" y1="${y - 6}" x2="${x - 6}" y2="${y + 6}"/></g>`;
+  }
   const order = st.strings.slice(); if (st.dir === 'up') order.reverse();
   order.forEach((s, k) => setTimeout(() => {
     const el = $('str' + s); if (!el) return;
     el.classList.add('glow'); setTimeout(() => el.classList.remove('glow'), 380);
   }, k * 45));
-  g.innerHTML = `<g class="strum"><line x1="${x}" x2="${x}" y1="${yA}" y2="${yB}" stroke="#fff" stroke-width="4" stroke-linecap="round" marker-end="url(#arrw)" class="sw"/></g>`;
+  let arrow = '';
+  if (st.strings.length > 1) {
+    const yA = sy(st.dir === 'up' ? st.hi : st.lo), yB = sy(st.dir === "up" ? st.lo : st.hi), x = 50;
+    arrow = `<line x1="${x}" x2="${x}" y1="${yA}" y2="${yB}" stroke="#fff" stroke-width="4" stroke-linecap="round" marker-end="url(#arrw)" class="sw"/>`;
+  }
+  g.innerHTML = `<g class="strum">${marks}${arrow}</g>`;
 }
 // Bendings und Vibrato pro Bild: Saite biegt sich, Punkt wandert mit
 let bentStrings = new Set();
@@ -965,7 +1106,8 @@ function audioConstraints() {
 async function getInput() {
   try { return await navigator.mediaDevices.getUserMedia(audioConstraints()); }
   catch (e) {
-    if ($('input').value) { $('input').value = ''; return navigator.mediaDevices.getUserMedia(audioConstraints()); }
+    // gespeicherter Eingang nicht mehr da (z. B. Interface abgesteckt): auf Standard zurückfallen
+    if ($('input').value || savedInput()) { $('input').value = ''; try { localStorage.removeItem(INKEY); } catch {} return navigator.mediaDevices.getUserMedia(audioConstraints()); }
     throw e;
   } finally { listInputs(); }
 }
@@ -1051,17 +1193,7 @@ async function startLearn(list, mode) {
   enterFocus();
   $('lStart').textContent = 'Von vorn';
   showStep();
-  if (canMic && !L.mic) {
-    try {
-      const c = ctx(); if (c.state === 'suspended') await c.resume();
-      const st = await getInput();
-      L.mic = st; L.an = c.createAnalyser(); L.an.fftSize = 4096;
-      c.createMediaStreamSource(st).connect(L.an);
-      L.buf = new Float32Array(L.an.fftSize); L.fbuf = new Float32Array(L.an.frequencyBinCount);
-    } catch { L.mic = null; }
-  }
-  showStep();
-  if (L.mic && !L.raf) listen();
+  if (!L.mic) await openLearnMic(); else micState('ok');
 }
 function stopLearn() {
   L.on = false; L.cur = null; gripKey = ''; $('lpanel').hidden = true; $('learn').appendChild($('lpanel'));
@@ -1080,15 +1212,15 @@ function showStep() {
   const how = ns.length === 1 ? `${ns[0].f === 0 ? 'Leere' : 'Finger ' + ns[0].fi + ' auf'} ${6 - ns[0].s}. Saite${ns[0].f ? ', Bund ' + ns[0].f : ''}${techText(ns[0]).replace(' · ', ', ')}. ` : '';
   $('lHint').textContent = L.mode === 'drill' ? (L.i ? 'Loslassen, Hand kurz weg, und noch einmal greifen und anschlagen.' : 'Greif den Akkord wie gezeigt und schlag alle markierten Saiten an.')
     : L.mode === 'grips' ? 'Greif den Akkord und schlag an. Die Pfeile zeigen dir, wie du umgreifst.'
-    : how + (ns.length > 1 ? `Greif ${ns.length} Töne zusammen und schlag sie an.` : (L.mic ? 'Ich höre zu.' : 'Dann auf Weiter tippen.'));
+    : how + (ns.length > 1 ? `Greif ${ns.length} Töne zusammen und schlag sie an.` : (L.mic ? 'Spiel ihn, es geht von selbst weiter.' : 'Dann auf Weiter tippen.'));
   if (L.mode !== 'notes') seek(Math.min(c.t + 0.05, (c.end ?? c.t + 0.1) - 0.01));
-  L.stable = 0;
+  L.stable = 0; L.stepAt = performance.now(); L.okFrames = 0;
 }
 function step(d) {
   L.i = Math.max(0, Math.min(L.list.length - 1, L.i + d)); showStep();
 }
 function hit() {
-  L.hits++; L.needRelease = L.mode !== 'notes';
+  L.hits++;
   const p = $('lpanel'); p.classList.remove('hit'); void p.offsetWidth; p.classList.add('hit');
   const fb = $('fb'); fb.classList.remove('hitflash'); void fb.offsetWidth; fb.classList.add('hitflash');
   if (L.i >= L.list.length - 1) {
@@ -1112,7 +1244,7 @@ function playRef() {
   L.mute = performance.now() + 1300; // eigenen Klang nicht als Treffer werten
 }
 // Tonhöhe per Autokorrelation (für Einzeltöne)
-function detectPitch(b, sr, minHz = 70) {
+function detectPitch(b, sr, minHz = 70, minCorr = 0.6) {
   let rms = 0; for (let i = 0; i < b.length; i++) rms += b[i] * b[i];
   rms = Math.sqrt(rms / b.length);
   if (rms < 0.008) return { rms, f: 0 };
@@ -1127,7 +1259,7 @@ function detectPitch(b, sr, minHz = 70) {
   for (let l = minL + 1; l <= maxL; l++) if (c[l] > c[l - 1] && c[l] >= c[l + 1] && c[l] > best) { best = c[l]; bestL = l; }
   // erstes Maximum nahe am besten nehmen (vermeidet Oktave zu tief)
   for (let l = minL + 1; l <= maxL; l++) if (c[l] > c[l - 1] && c[l] >= c[l + 1] && c[l] > best * 0.9) { bestL = l; break; }
-  if (best < 0.6 || !bestL) return { rms, f: 0 };
+  if (best < minCorr || !bestL) return { rms, f: 0 };
   const y0 = c[bestL - 1], y1 = c[bestL], y2 = c[bestL + 1];
   const sh = (y0 - y2) / (2 * (y0 - 2 * y1 + y2) || 1);
   return { rms, f: sr / (bestL + sh) };
@@ -1142,34 +1274,102 @@ function chromaFromSpectrum(sr) {
   }
   return ch;
 }
+// Zuhören im Lernmodus: erst einen Anschlag erkennen, dann prüfen, ob der richtige Ton/Griff klingt.
+// So muss man nicht warten, bis die (verzerrte) Gitarre ganz still ist.
 function listen() {
   L.raf = requestAnimationFrame(listen);
-  if (!L.on || !L.an || (L.tick = (L.tick || 0) + 1) % 2) return;
-  const sr = ctx().sampleRate;
+  if (!L.on || !L.an) return;
+  const c = ctx(), sr = c.sampleRate, nowMs = performance.now();
   L.an.getFloatTimeDomainData(L.buf);
-  const { rms, f } = detectPitch(L.buf, sr);
+  let e = 0; for (let i = L.buf.length - 2048; i < L.buf.length; i++) e += L.buf[i] * L.buf[i];
+  const rms = Math.sqrt(e / 2048);
+  // Grundrauschen lernen (Interface-Brummen, verzerrter Verstärker)
+  L.floor = L.floor ? (rms < L.floor ? rms : Math.min(0.05, L.floor * 1.003)) : Math.max(0.001, rms);
   $('lLevel').style.width = Math.min(100, rms * 900) + '%';
-  if (performance.now() < L.mute || $('lpanel').classList.contains('done')) return;
-  if (L.needRelease) { if (rms < 0.006) { L.rel = (L.rel || 0) + 1; if (L.rel > 5) { L.needRelease = false; L.rel = 0; } } else L.rel = 0; return; }
-  const c = L.list[L.i]; if (!c) return;
-  const ns = c.notes.filter(n => n.s >= 0);
+  if (rms > L.floor * 3 && rms > 0.004) L.lastSig = nowMs;
+  // Anschläge in 256er-Schritten über die Ableitung (betont den Pick)
+  const ct = c.currentTime, nNew = Math.min(L.buf.length - 1, Math.max(0, Math.round((ct - (L.lastCT || ct)) * sr)));
+  L.lastCT = ct;
+  const H = 256, hops = Math.floor(nNew / H);
+  L.hopE = L.hopE || [];
+  for (let j = 0; j < hops; j++) {
+    const end = L.buf.length - (hops - 1 - j) * H; let he = 0;
+    for (let i = end - H; i < end; i++) { const d = L.buf[i] - L.buf[i - 1]; he += d * d; }
+    he = Math.sqrt(he / H);
+    const hist = L.hopE, ref = hist.length ? Math.min(...hist.slice(-3)) : 0, mean = hist.length ? hist.reduce((x, y) => x + y, 0) / hist.length : 0;
+    hist.push(he); if (hist.length > 8) hist.shift();
+    if (he > 0.0012 && he > ref * 1.8 && he > mean * 1.25 && nowMs - (L.onAt || 0) > 90) L.onAt = nowMs;
+  }
+  // Ohne Signal seit 6 s: Hinweis
+  if (L.mic && nowMs - (L.lastSig || L.micAt) > 6000 && !$('lpanel').classList.contains('done')) micState('quiet');
+  else if (L.mic && L.micShown === 'quiet') micState('ok');
+  if (nowMs < L.mute || $('lpanel').classList.contains('done')) return;
+  const cur = L.list[L.i]; if (!cur) return;
+  const ns = cur.notes.filter(n => n.s >= 0);
+  if (rms < Math.max(0.004, L.floor * 2.5)) { L.okFrames = 0; return; }
+  const { f } = detectPitch(L.buf, sr, 70, 0.45);
+  const m = f ? 12 * Math.log2(f / 440) + 69 : 0;
+  // Tonwechsel (Hammer-on, Pull-off, Slide) zählt wie ein neuer Anschlag
+  if (m && L.lastM && Math.abs(m - L.lastM) >= 0.8) { L.mChg = (L.mChg || 0) + 1; if (L.mChg >= 2) { L.onAt = nowMs; L.mChg = 0; } } else L.mChg = 0;
+  if (m) L.lastM = m;
+  // nur Klang nach einem frischen Anschlag in diesem Schritt zählt
+  const fresh = L.onAt && L.onAt > L.stepAt && nowMs - L.onAt < 900;
   let ok = false;
   if (ns.length === 1) {
-    if (f) {
-      const m = 12 * Math.log2(f / 440) + 69, tgt = ns[0].p;
+    const tg = [ns[0].p, ns[0].p + (ns[0].bend || 0) * 2];
+    if (m) {
       $('lHeard').textContent = 'Gehört: ' + M.noteName(Math.round(m));
-      const tg = [tgt, tgt + (ns[0].bend || 0) * 2];
-      ok = tg.some(x => [0, 12, -12].some(k => Math.abs(m - x - k) < 0.5));
+      ok = tg.some(x => [0, 12, -12, 24].some(k => Math.abs(m - x - k) < 0.6));
     }
-  } else if (rms > 0.01) {
-    const ch = chromaFromSpectrum(sr), tot = ch.reduce((a, b) => a + b, 0) || 1;
+    if (!ok) {
+      // verzerrt: Grundton oft schwach, dann über das Spektrum prüfen
+      const ch = chromaFromSpectrum(sr), tot = ch.reduce((x, y) => x + y, 0) || 1, pc = ((tg[0] % 12) + 12) % 12;
+      const top = ch.indexOf(Math.max(...ch));
+      ok = top === pc && ch[pc] / tot > 0.2;
+    }
+  } else {
+    const ch = chromaFromSpectrum(sr), tot = ch.reduce((x, y) => x + y, 0) || 1;
     const pcs = [...new Set(ns.map(n => n.p % 12))];
-    const present = pcs.filter(pc => ch[pc] / tot > 0.1).length;
+    const present = pcs.filter(pc => ch[pc] / tot > 0.08).length;
     $('lHeard').textContent = `Gehört: ${present} von ${pcs.length} Tönen`;
-    ok = present >= Math.ceil(pcs.length * 0.75);
+    ok = present >= Math.ceil(pcs.length * 0.7);
   }
-  L.stable = ok ? L.stable + 1 : 0;
-  if (L.stable >= 4) { L.stable = 0; L.mute = performance.now() + 350; L.micHits++; hit(); }
+  L.okFrames = ok && fresh ? (L.okFrames || 0) + 1 : 0;
+  if (L.okFrames >= 3) { L.okFrames = 0; L.mute = nowMs + 150; L.micHits++; hit(); }
+}
+function micState(k, err) {
+  const el = $('lMic'); if (!el) return;
+  L.micShown = k;
+  const nx = $('lNext');
+  const auto = k === 'ok' || k === 'quiet';
+  nx.classList.toggle('small', auto); nx.classList.toggle('pri', !auto);
+  nx.textContent = auto ? 'Überspringen' : 'Weiter ▶';
+  el.className = 'lmic ' + (k === 'ok' ? 'ok' : 'bad');
+  const name = L.mic?.getAudioTracks()[0]?.label;
+  el.innerHTML = k === 'ok' ? `🎙 Ich höre zu${name ? ' (' + esc(name) + ')' : ''}. Sobald du richtig spielst, geht es von selbst weiter.`
+    : k === 'quiet' ? `🎙 Ich höre gerade nichts. Ist der richtige Eingang gewählt und der Pegel hoch genug?`
+    : k === 'artifact' ? 'Hier in claude.ai ist kein Mikrofon erlaubt. Öffne die App vom Homescreen, dann geht es automatisch weiter.'
+    : k === 'denied' ? `Mikrofon nicht erlaubt. iPhone: Einstellungen › Apps › Safari › Mikrofon › Fragen oder Erlauben, dann <button id="micRetry">Nochmal versuchen</button>`
+    : `Mikrofon ließ sich nicht starten${err ? ' (' + esc(err) + ')' : ''}. <button id="micRetry">Nochmal versuchen</button>`;
+  $('micRetry')?.addEventListener('click', openLearnMic);
+}
+async function openLearnMic() {
+  if (!navigator.mediaDevices?.getUserMedia) { micState(window.claude ? 'artifact' : 'error', 'Browser gibt kein Mikrofon frei'); return; }
+  if (window.claude) { micState('artifact'); return; }
+  try {
+    const c = ctx(); if (c.state === 'suspended') await c.resume();
+    const st = await getInput();
+    L.mic = st; L.an = c.createAnalyser(); L.an.fftSize = 4096; L.an.smoothingTimeConstant = 0;
+    c.createMediaStreamSource(st).connect(L.an);
+    L.buf = new Float32Array(L.an.fftSize); L.fbuf = new Float32Array(L.an.frequencyBinCount);
+    L.floor = 0; L.hopE = []; L.lastCT = 0; L.micAt = performance.now(); L.lastSig = 0;
+    micState('ok');
+    if (!L.raf) listen();
+  } catch (e) {
+    L.mic = null;
+    micState(e && (e.name === 'NotAllowedError' || e.name === 'SecurityError') ? 'denied' : 'error', e?.message);
+  }
+  showStep();
 }
 // Tempo-Trainer: Abschnitt in Schleife, jede Runde 10 % schneller
 function startTrainer() {
