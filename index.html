@@ -16,7 +16,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;600&display=swap">
 <style>
-:root{color-scheme:light dark;
+:root{color-scheme:dark;
 --bg:light-dark(#f6eee2,#15100d);--ink:light-dark(#1f1611,#f1e8dc);--mute:light-dark(#6d5d50,#b4a595);
 --card:light-dark(#fffaf3,#211913);--line:light-dark(#e3d5c2,#3a2c22);
 --wood:#2b1b13;--wood2:#3a2519;--bone:#efe4d0;--acc:#e0452b;--acc2:light-dark(#b8321b,#ff7a5c)}
@@ -360,6 +360,65 @@ body.focus #ppanel{order:4;margin:12px 0}
 .bsvg #bPick{filter:drop-shadow(0 4px 6px rgba(0,0,0,.6))}
 .bsvg .bx{stroke:#ff6a4a;stroke-width:4;stroke-linecap:round}
 @media (prefers-reduced-motion:reduce){.bsvg .bs.pl,.bsvg .bglow.pl{animation:none}}
+
+/* ===== Aufgeräumte Oberfläche: Bereiche mit Tab-Leiste unten ===== */
+body{padding-bottom:calc(76px + env(safe-area-inset-bottom))}
+body.focus{padding-bottom:0}
+body:not(.focus)[data-tab="song"] [data-pane]:not([data-pane~="song"]),
+body:not(.focus)[data-tab="learn"] [data-pane]:not([data-pane~="learn"]),
+body:not(.focus)[data-tab="lib"] [data-pane]:not([data-pane~="lib"]){display:none!important}
+body:not(.focus) [data-pane]{animation:paneIn .35s cubic-bezier(.2,.8,.2,1)}
+@keyframes paneIn{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+.tabbar{position:fixed;left:0;right:0;bottom:0;z-index:50;display:grid;grid-template-columns:repeat(4,1fr);padding:6px max(8px,env(safe-area-inset-left)) calc(6px + env(safe-area-inset-bottom));background:rgba(22,14,10,.92);backdrop-filter:blur(14px) saturate(1.4);-webkit-backdrop-filter:blur(14px) saturate(1.4);border-top:1px solid #3a2a20}
+.tabbar button{position:relative;z-index:1;flex-direction:column;justify-content:center;gap:2px;min-height:56px;padding:0;border:0;background:transparent;color:#a8977f;font:600 12px Barlow,sans-serif;border-radius:14px}
+.tabbar svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;transition:transform .3s cubic-bezier(.2,1.6,.4,1)}
+.tabbar button[aria-current="page"]{color:#fff}
+.tabbar button[aria-current="page"] svg{transform:translateY(-2px) scale(1.12);stroke:var(--acc)}
+.tabind{position:absolute;top:6px;height:56px;border-radius:14px;background:linear-gradient(180deg,rgba(224,69,43,.22),rgba(224,69,43,.06));box-shadow:inset 0 0 0 1px rgba(224,69,43,.35);transition:left .35s cubic-bezier(.2,.9,.2,1),width .35s;pointer-events:none}
+body.focus .tabbar{display:none}
+.hideNav{display:none!important}
+/* Kopf kompakt */
+.stage{padding-top:calc(14px + env(safe-area-inset-top))}
+.head{align-items:center}
+.head h1{font-size:clamp(28px,6vw,40px);display:flex;align-items:center;gap:8px}
+.head p{display:none}
+body[data-tab="song"] .head p.first{display:block}
+@media (max-width:620px){.load{width:100%}.load>*{flex:1 1 auto;justify-content:center}}
+/* Hauptbereich dunkel und ruhig */
+main.wrap{padding-top:8px}
+.blk{background:#1b120d;border:1px solid #33251c;border-radius:18px;padding:16px;margin:14px 0}
+.blk h2{font-size:24px}
+/* Player: zwei klare Zeilen, Schalter als Pillen */
+.player{display:grid;grid-template-columns:auto auto 1fr;gap:10px 12px}
+.player input[type=range]{grid-column:1/-1;width:100%;height:32px}
+.player .tog{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:8px}
+.player .ctl{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.stage .player label:has(input[type=checkbox]){position:relative;min-height:38px;padding:0 12px;border-radius:999px;background:#2e211a;border:1px solid #4a3528;color:#cbbba5;font-size:14px;cursor:pointer;transition:background .2s,color .2s,border-color .2s}
+.stage .player label:has(input[type=checkbox]) input{position:absolute;opacity:0;pointer-events:none}
+.stage .player label:has(input:checked){background:rgba(224,69,43,.18);border-color:var(--acc);color:#fff}
+.stage .player label:has(input:checked)::before{content:"●";color:var(--acc);font-size:10px}
+.stage .player label:has(input:focus-visible){outline:3px solid var(--acc);outline-offset:2px}
+/* Lernen: große Karten */
+.lhead{display:block}
+.lhead>b{display:block;margin-bottom:10px}
+.lcards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.lcards button{position:relative;flex-direction:column;align-items:flex-start;justify-content:flex-start;gap:2px;min-height:96px;padding:12px 12px 12px 14px;text-align:left;border-radius:16px;background:linear-gradient(160deg,#3b281d,#2a1b14)!important;border:1px solid #5a4030!important;font:700 19px/1.1 "Barlow Condensed",sans-serif;overflow:hidden;transition:transform .15s,border-color .2s}
+.lcards button::before{content:attr(data-ic);display:grid;place-items:center;width:32px;height:32px;border-radius:10px;background:var(--acc);color:#fff;font:700 17px Barlow,sans-serif;margin-bottom:6px}
+.lcards button::after{content:attr(data-sub);font:400 13px/1.3 Barlow,sans-serif;color:#cbbba5}
+.lcards button:not(:disabled):active{transform:scale(.97)}
+.lcards button:not(:disabled):hover{border-color:var(--acc)!important}
+.lsub{display:block;margin-top:10px}
+@media (min-width:900px){.lcards{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media (prefers-reduced-motion:reduce){body:not(.focus) [data-pane]{animation:none}.tabind,.tabbar svg{transition:none}}
+
+/* Kopf: Titel und drei kompakte Knöpfe */
+.head{gap:10px}
+.head>div:first-child{flex:1 1 auto}
+.load{gap:8px}
+.load .btn,.load button{min-height:42px;padding:0 14px;font-size:15px;white-space:nowrap}
+@media (max-width:620px){.head{display:grid;grid-template-columns:1fr}.load{display:grid;grid-template-columns:1.3fr 1fr 1fr;width:100%}.load>*{justify-content:center;padding:0 8px!important}.load>[hidden]{display:none!important}}
+.status.on:not(.busy) .bar,.status.on:not(.busy) .eq{display:none}
+.status.on:not(.busy){margin-top:6px;font-size:14px;color:#a8977f}
 </style>
 </head>
 <body>
@@ -388,13 +447,13 @@ body.focus #ppanel{order:4;margin:12px 0}
         <p>Lade einen Song oder ein Snippet hoch oder nimm ihn auf. Die App hört die Töne heraus und zeigt dir Riffs, Solos und Akkorde als Tabulatur und Griffbilder zum Nachspielen.</p>
       </div>
       <div class="load drop" id="drop">
-        <label class="btn pri" for="file">Song hochladen<input type="file" id="file" accept="audio/*,video/*,.mp3,.wav,.m4a,.aac,.ogg,.flac"></label>
+        <label class="btn pri" for="file">＋ Song laden<input type="file" id="file" accept="audio/*,video/*,.mp3,.wav,.m4a,.aac,.ogg,.flac"></label>
         <button id="rec" hidden>● Aufnehmen</button>
-        <button id="demo">Beispiel-Riff</button>
-        <button id="tunerBtn">Stimmgerät</button>
+        <button id="demo">Beispiel</button>
+        <button id="tunerBtn" class="hideNav">Stimmgerät</button>
       </div>
     </div>
-    <details class="opts">
+    <details class="opts" data-pane="song">
       <summary>Einstellungen für die Analyse</summary>
       <div class="optgrid">
         <label>Stimmung <select id="tuning"></select></label>
@@ -407,19 +466,19 @@ body.focus #ppanel{order:4;margin:12px 0}
       </div>
     </details>
     <div class="markbar" id="markbar" hidden><span id="markTxt"></span><button class="pri" id="markGo">Hinspringen</button><button id="markNo" aria-label="Hinweis schließen">✕</button></div>
-    <div class="status" id="status" role="status"><div class="eq" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div><div class="bar"><i id="prog"></i></div><span id="msg">Lädt …</span></div>
+    <div class="status" id="status" role="status" data-pane="song"><div class="eq" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div><div class="bar"><i id="prog"></i></div><span id="msg">Lädt …</span></div>
 
-    <div class="now" aria-live="off">
+    <div class="now" aria-live="off" data-pane="song">
       <div class="chord" id="nowChord">–</div>
       <div class="notes" id="nowNotes">Noch nichts geladen</div>
       <div class="title" id="nowTitle"></div>
     </div>
-    <div class="grips" id="grips" hidden>
+    <div class="grips" id="grips" hidden data-pane="song">
       <div class="gcard gnow"><small>Jetzt greifen</small><div class="grow"><b id="gNowName">–</b><div class="gdia" id="gNowDia"></div></div><span class="gsub" id="gNowSub"></span></div>
       <div class="gcard gnext" id="gnextCard"><small>Als Nächstes <span id="gIn"></span></small><span class="gcount"><i id="gCount"></i></span><div class="grow"><b id="gNextName">–</b><div class="gdia" id="gNextDia"></div></div><span class="gsub" id="gNextSub"></span></div>
       <div class="gmove"><small>So greifst du um</small><ul id="gMove"></ul></div>
     </div>
-    <div class="fbstage">
+    <div class="fbstage" data-pane="song">
     <div class="tip" id="tip" hidden role="status" aria-live="polite"><button class="tipx" id="tipx" aria-label="Tipp schließen">×</button><span class="tiph">Tipp</span><span id="tipText"></span><i class="b1"></i><i class="b2"></i></div>
     <div class="fbwrap"><svg class="fb" id="fb" viewBox="0 0 1000 190" role="img" aria-label="Griffbrett mit den aktuell gespielten Tönen"></svg></div>
     <div class="body" id="strike" hidden>
@@ -427,28 +486,32 @@ body.focus #ppanel{order:4;margin:12px 0}
       <svg class="bsvg" id="bsvg" viewBox="0 0 600 240" role="img" aria-label="Anschlagbereich der Gitarre: welche Saiten du anschlägst und in welche Richtung"></svg>
     </div>
     </div>
-    <div class="hwhead"><b>Notenbahn</b><span>Die Zahlen sind die Bünde. Wischen zum Spulen.</span></div>
-    <canvas class="hw" id="hw" aria-label="Notenbahn: kommende Töne pro Saite"></canvas>
-    <div class="player">
+    <div class="hwhead" data-pane="song"><b>Notenbahn</b><span>Die Zahlen sind die Bünde. Wischen zum Spulen.</span></div>
+    <canvas class="hw" id="hw" data-pane="song" aria-label="Notenbahn: kommende Töne pro Saite"></canvas>
+    <div class="player" data-pane="song">
       <button class="pri" id="play" disabled aria-label="Abspielen">▶ Abspielen</button>
       <span class="time" id="time">0:00 / 0:00</span>
       <input type="range" id="seek" min="0" max="1" step="0.01" value="0" aria-label="Position">
-      <label>Tempo <select id="speed"><option value="1">100 %</option><option value="0.9">90 %</option><option value="0.8">80 %</option><option value="0.7">70 %</option><option value="0.6">60 %</option><option value="0.5">50 %</option><option value="0.4">40 %</option></select></label>
-      <label><input type="checkbox" id="loop"> Abschnitt wiederholen</label>
-      <span class="abx"><button id="setA" aria-label="Schleifen-Anfang hier setzen">A</button><button id="setB" aria-label="Schleifen-Ende hier setzen">B</button><small id="abTxt"></small></span>
+      <div class="ctl"><label>Tempo <select id="speed"><option value="1">100 %</option><option value="0.9">90 %</option><option value="0.8">80 %</option><option value="0.7">70 %</option><option value="0.6">60 %</option><option value="0.5">50 %</option><option value="0.4">40 %</option></select></label>
+      <label><input type="checkbox" id="loop"> Wiederholen</label>
+      <span class="abx"><button id="setA" aria-label="Schleifen-Anfang hier setzen">A</button><button id="setB" aria-label="Schleifen-Ende hier setzen">B</button><small id="abTxt"></small></span></div>
+      <div class="tog">
       <label><input type="checkbox" id="synth"> Erkannte Töne hören</label>
       <label id="origWrap"><input type="checkbox" id="orig" checked> Original hören</label>
       <label><input type="checkbox" id="tips" checked> Tipps zeigen</label>
       <label id="guitarWrap" hidden><input type="checkbox" id="guitarOnly"> Nur die Gitarre hören</label>
+      </div>
     </div>
-    <div class="learn" id="learn">
+    <div class="learn" id="learn" data-pane="learn">
       <div class="lhead">
         <b>Lernen</b>
-        <button id="lStart" disabled>Schritt für Schritt üben</button>
-        <button id="gStart" disabled>Griffe üben</button>
-        <button id="tStart" disabled>Tempo-Trainer</button>
-        <button id="pStart" disabled>Mitspielen</button>
-        <button id="tunerBtn2">Stimmen</button>
+        <div class="lcards">
+          <button id="lStart" disabled data-sub="Ton für Ton, die App hört zu" data-ic="①">Schritt für Schritt üben</button>
+          <button id="gStart" disabled data-sub="Akkorde greifen und umgreifen" data-ic="✋">Griffe üben</button>
+          <button id="pStart" disabled data-sub="Im Tempo, mit Treffer-Feedback" data-ic="★">Mitspielen</button>
+          <button id="tStart" disabled data-sub="Startet langsam, jede Runde schneller" data-ic="⏱">Tempo-Trainer</button>
+        </div>
+        <button id="tunerBtn2" hidden>Stimmen</button>
         <span class="lsub" id="lSub">Übt den gewählten Teil oder den ganzen Song.</span>
       </div>
       <div class="pick" id="pick" hidden>
@@ -492,13 +555,13 @@ body.focus #ppanel{order:4;margin:12px 0}
 
 
 <main class="wrap">
-  <section class="blk reveal">
+  <section class="blk reveal" data-pane="song">
     <h2>Akkorde</h2>
     <div class="chips" id="chips"><div class="empty">Die Akkordfolge erscheint hier nach der Analyse.</div></div>
     <div class="shapes" id="shapes"></div>
   </section>
 
-  <section class="blk reveal">
+  <section class="blk reveal" data-pane="song">
     <h2>Tabulatur: Riffs und Solos</h2>
     <div class="tabtools">
       <button id="copy" disabled>Tab kopieren</button>
@@ -507,7 +570,17 @@ body.focus #ppanel{order:4;margin:12px 0}
     <pre class="tab" id="tab">Noch keine Tabulatur.</pre>
   </section>
 
-  <section class="blk reveal" id="marksSec">
+  <section class="blk reveal" data-pane="lib">
+    <h2>Gespeicherte Riffs</h2>
+    <div class="savebar">
+      <input type="text" id="rname" placeholder="Name, z. B. Intro-Riff" aria-label="Name zum Speichern">
+      <button class="pri" id="save" disabled>Speichern</button>
+      <span class="muted" id="saveMsg"></span>
+    </div>
+    <div class="lib" id="lib"><div class="empty">Noch nichts gespeichert.</div></div>
+  </section>
+
+  <section class="blk reveal" id="marksSec" data-pane="lib">
     <h2>Gemerkte Stellen</h2>
     <p class="muted">Per Kurzbefehl am iPhone merkst du dir beim Musikhören einen Song und die Stelle. Wenn du den Song später hier lädst, springt die App direkt dorthin.</p>
     <div class="savebar">
@@ -539,17 +612,8 @@ body.focus #ppanel{order:4;margin:12px 0}
     <div class="lib" id="marks"></div>
   </section>
 
-  <section class="blk reveal">
-    <h2>Gespeicherte Riffs</h2>
-    <div class="savebar">
-      <input type="text" id="rname" placeholder="Name, z. B. Intro-Riff" aria-label="Name zum Speichern">
-      <button class="pri" id="save" disabled>Speichern</button>
-      <span class="muted" id="saveMsg"></span>
-    </div>
-    <div class="lib" id="lib"><div class="empty">Noch nichts gespeichert.</div></div>
-  </section>
 
-  <section class="blk notes-box reveal">
+  <section class="blk notes-box reveal" data-pane="lib">
     <h2>So funktioniert es</h2>
     <p>Die Erkennung läuft komplett in deinem Browser mit dem offenen Modell „Basic Pitch“ von Spotify. Am besten klappt es mit Aufnahmen, in denen die Gitarre deutlich vorne ist. In einem kompletten Mix mit Bass, Gesang und Schlagzeug werden auch andere Instrumente mit erkannt. Dann hilft es, einen kurzen Abschnitt zu wählen.</p>
     <p>Gespeichert werden die erkannten Töne, Tabs und Akkorde, nicht die Audiodatei. Zum Üben spielt die App die erkannten Töne selbst ab, auch langsamer.</p>
@@ -560,5 +624,12 @@ body.focus #ppanel{order:4;margin:12px 0}
 <script src="lib/tfwasm/tf-backend-wasm.min.js"></script>
 <script type="module" src="app.js"></script>
 <script type="module">const h=self.claude?.hot,$=i=>document.getElementById(i),v=e=>/checkbox|radio/.test(e.type)?e.checked:e.value,was={},t={},L=new Promise(r=>addEventListener('DOMContentLoaded',r)).then(()=>document.querySelectorAll('#tuning,#from,#to,#sens,#focus,#speed,#loop,#synth,#orig,#rname').forEach(e=>{if(/^[cr]|-o/.test(e.type)||!/[^a-z](file|select-m.*|pass(wd|words?|code|phrase|port)?|pwd|[a-z]*(secret|token)|(api|private)[\W_]*keys?|cc(n.*)?|(credit|debit)?card(n.*)?|cv[vc]|security[\W_]*(code|num.*)|ssn|iban|pin(code)?|t?otp|(account|routing)[\W_]*n(um(ber)?|o)|one-time)[^a-z]/i.test(['',e.type,e.id,e.name,e.autocomplete,e.ariaLabel,e.placeholder,e.labels?.[0]?.textContent,''].join().replace(/[A-Z]+/g,c=>' '+c)))was[e.id]=v(e)}));let n=0;for(const x of['keydown','pointerdown'])addEventListener(x,e=>e.isTrusted&&(n=0),true);addEventListener('input',e=>{t[e.target.id]=1;h?.snapshot(()=>({_:Object.keys(t).filter(i=>i in was&&$(i)).map(i=>[i,was[i],v($(i))]),n:n+1}))},true);h?.ready(async d=>{await L;if((n=d.n|0)<9)d._?.forEach(([i,a,b])=>{const e=$(i),c=e&&v(e);if(e&&was[i]===a&&c!==b)if(b===!!b)e.click();else if(e.value=b,e.value!==b)e.value=c;else for(const x of['input','change'])e.dispatchEvent(new Event(x,{bubbles:true}))})})</script>
+<nav class="tabbar" id="tabbar" aria-label="Bereiche">
+  <i class="tabind" id="tabind" aria-hidden="true"></i>
+  <button data-tab="song" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg><span>Song</span></button>
+  <button data-tab="learn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3c-3 4-8 7-8 11a8 8 0 0016 0c0-4-5-7-8-11z"/><path d="M9 14l2 2 4-4"/></svg><span>Lernen</span></button>
+  <button data-tab="lib"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h4v16H4zM10 4h4v16h-4z"/><path d="M16 5l4 1-3 14-4-1z"/></svg><span>Bibliothek</span></button>
+  <button data-tab="tune"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19a9 9 0 1114 0"/><path d="M12 14l4-6"/><circle cx="12" cy="14" r="1.6"/></svg><span>Stimmen</span></button>
+</nav>
 </body>
 </html>

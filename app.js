@@ -235,6 +235,7 @@ function loadResult({ notes, duration, tuning, title }) {
   $('play').disabled = !notes.length; $('copy').disabled = !notes.length; $('save').disabled = !notes.length;
   if (!$('rname').value && S.title) $('rname').value = S.title;
   drawFretboard(); renderChords(); renderTab(); renderParts(); offerMark();
+  if (typeof setTab === 'function' && document.body.dataset.tab !== 'song') setTab('song');
   curCluster = -2; curChord = -2;
   update(true); hwDirty = true;
 }
@@ -1478,7 +1479,7 @@ async function openTuner() {
 function closeTuner() {
   T.on = false; cancelAnimationFrame(T.raf); T.raf = 0;
   if (T.st) T.st.getTracks().forEach(t => t.stop()); T.st = null;
-  $('tuner').hidden = true; $('tunerBtn').focus();
+  $('tuner').hidden = true; document.querySelector('.tabbar [data-tab="tune"]')?.focus();
 }
 function tunerTick() {
   T.raf = requestAnimationFrame(tunerTick);
@@ -1866,6 +1867,26 @@ $('marks').addEventListener('click', e => {
 })();
 renderMarks();
 
+
+// ---------- Bereiche (Tab-Leiste unten) ----------
+function moveTabInd() {
+  const cur = document.querySelector('.tabbar button[aria-current="page"]'), ind = $('tabind');
+  if (!cur || !ind) return;
+  ind.style.left = cur.offsetLeft + 'px'; ind.style.width = cur.offsetWidth + 'px';
+}
+function setTab(t) {
+  if (t === 'tune') { openTuner(); return; }
+  if (document.body.dataset.tab === t) return;
+  document.body.dataset.tab = t;
+  document.querySelectorAll('.tabbar button').forEach(b => { if (b.dataset.tab === t) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
+  moveTabInd();
+  window.scrollTo({ top: 0 });
+  if (t === 'song') setTimeout(() => { hwRO.disconnect(); hwRO.observe(hw); hwDirty = true; }, 30);
+}
+document.body.dataset.tab = 'song';
+$('tabbar').addEventListener('click', e => { const b = e.target.closest('button[data-tab]'); if (b) setTab(b.dataset.tab); });
+addEventListener('resize', moveTabInd);
+requestAnimationFrame(moveTabInd);
 // ---------- Datei laden ----------
 async function openFile(file) {
   if (!file) return;
