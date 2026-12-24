@@ -215,6 +215,95 @@ async function analyze() {
   }
 }
 
+
+// Sehr kurze Akkorde (unter 0,4 s) flackern nur: dem Nachbarn zuschlagen
+function mergeShortChords(chs) {
+  const out = [];
+  for (const c of chs) {
+    const last = out[out.length - 1];
+    if (last && (c.end - c.t < 0.4 || last.name === c.name)) { last.end = c.end; continue; }
+    if (!last && c.end - c.t < 0.4 && chs.length > 1) { c._short = true; }
+    out.push({ ...c });
+  }
+  if (out.length > 1 && out[0]._short) { out[1].t = out[0].t; out.shift(); }
+  return out;
+}
+// Griffmuster: aufeinanderfolgende Einzeltöne/Doppelgriffe in derselben Lage = ein fester Griff zum Runterspielen
+function buildBlocks(cl) {
+  const blocks = []; let cur = null;
+  cl.forEach((c, i) => {
+    const ns = c.notes.filter(n => n.s >= 0);
+    c.block = -1;
+    if (!ns.length || ns.length >= 3) { cur = null; return; }
+    const pos = c.pos ?? 1;
+    if (!cur || pos !== cur.pos || c.t - cur.end > 1.2) { cur = { pos, t: c.t, end: c.end, cells: new Map(), i0: i, i1: i }; blocks.push(cur); }
+    ns.forEach(n => { const k = n.s + '-' + n.f; if (!cur.cells.has(k)) cur.cells.set(k, { s: n.s, f: n.f, fi: n.f === 0 ? 0 : n.fi || 1 }); });
+    cur.end = Math.max(cur.end, c.end); cur.i1 = i; c.block = blocks.length - 1;
+  });
+  blocks.forEach(b => { b.cells = [...b.cells.values()]; });
+  // Nachbar-Muster zusammenlegen, wenn alle Töne in eine Hand-Lage passen (4 Bünde) -> weniger Lagenwechsel
+  const span = cells => { const f = cells.filter(c => c.f > 0).map(c => c.f); return f.length ? [Math.min(...f), Math.max(...f)] : null; };
+  const merged = [];
+  for (const b of blocks) {
+    const a = merged[merged.length - 1];
+    if (a && b.t - a.end < 1.5) {
+      const u = a.cells.concat(b.cells.filter(x => !a.cells.some(y => y.s === x.s && y.f === x.f)));
+      const sp = span(u);
+      if (!sp || sp[1] - sp[0] <= 3) { a.cells = u; a.end = Math.max(a.end, b.end); a.i1 = b.i1; continue; }
+    }
+    merged.push(b);
+  }
+  merged.forEach((b, bi) => {
+    const sp = span(b.cells); b.pos = sp ? Math.max(1, sp[1] - sp[0] <= 3 ? sp[0] : b.pos) : 1;
+    // Finger passend zur Lage: Zeigefinger = erster Bund des Musters
+    b.cells.forEach(c => { c.fi = c.f === 0 ? 0 : Math.max(1, Math.min(4, c.f - b.pos + 1)); });
+    for (let i = b.i0; i <= b.i1; i++) { const c = cl[i]; if (c.block >= 0 || c.notes.some(n => n.s >= 0 && c.notes.filter(m => m.s >= 0).length < 3)) { c.block = bi; c.notes.forEach(n => { if (n.s >= 0 && n.f > 0) { const cc = b.cells.find(x => x.s === n.s && x.f === n.f); if (cc) n.fi = cc.fi; } }); } }
+  });
+  return merged;
+}
+function blockDiagram(b) {
+  const W = 110, H = 130, x0 = 18, y0 = 26, dx = 15, dy = 20;
+  const fr = b.cells.filter(c => c.f > 0).map(c => c.f);
+  const maxF = fr.length ? Math.max(...fr) : 0, minF = fr.length ? Math.min(...fr) : 1;
+  const base = maxF <= 4 ? 1 : Math.min(minF, b.pos || minF), rows = Math.max(4, maxF - base + 1);
+  const ink = 'currentColor', dyy = dy * 4 / rows;
+  let s = `<svg viewBox="0 0 ${W} ${H}" aria-hidden="true">`;
+  s += base === 1 ? `<rect x="${x0}" y="${y0 - 4}" width="${dx * 5}" height="4" fill="${ink}"/>` : `<text x="${x0 - 6}" y="${y0 + dyy * 0.7}" font-size="12" text-anchor="end" fill="${ink}">${base}</text>`;
+  for (let i = 0; i <= rows; i++) s += `<line x1="${x0}" x2="${x0 + dx * 5}" y1="${y0 + i * dyy}" y2="${y0 + i * dyy}" stroke="${ink}" opacity=".5"/>`;
+  for (let i = 0; i < 6; i++) s += `<line x1="${x0 + i * dx}" x2="${x0 + i * dx}" y1="${y0}" y2="${y0 + 4 * dy}" stroke="${ink}" opacity=".7"/>`;
+  for (const c of b.cells) {
+    const x = x0 + c.s * dx;
+    if (c.f === 0) s += `<circle class="bc" data-k="${c.s}-0" cx="${x}" cy="${y0 - 13}" r="5" fill="none" stroke="${ink}" stroke-width="1.5"/>`;
+    else { const y = y0 + (c.f - base + 0.5) * dyy; s += `<g class="bc" data-k="${c.s}-${c.f}"><circle cx="${x}" cy="${y}" r="7" fill="#e0452b" opacity=".55"/><text x="${x}" y="${y + 4}" font-size="10" font-weight="700" text-anchor="middle" fill="#fff">${c.fi}</text></g>`; }
+  }
+  return s + '</svg>';
+}
+function blockHi(boxId, c) {
+  const box = $(boxId); if (!box) return;
+  const want = new Set(c ? c.notes.filter(n => n.s >= 0).map(n => n.s + '-' + n.f) : []);
+  box.querySelectorAll('.bc').forEach(el => el.classList.toggle('hi', want.has(el.dataset.k)));
+}
+function drawBlock(b, c) {
+  const g = $('fbBlock'); if (!g) return;
+  if (!b) { g.innerHTML = ''; g.dataset.k = ''; return; }
+  const k = b.t + '|' + b.pos;
+  if (g.dataset.k !== k) {
+    g.dataset.k = k;
+    g.innerHTML = b.cells.filter(x => x.f > 0).map(x => `<g class="bcell" data-k="${x.s}-${x.f}"><circle cx="${dotX(x.f)}" cy="${sy(x.s)}" r="12" fill="rgba(239,228,208,.16)" stroke="${SCOL[x.s]}" stroke-width="2.5"/><text x="${dotX(x.f)}" y="${sy(x.s) + 5}" font-size="13" font-weight="700" text-anchor="middle" fill="#efe4d0" font-family="Barlow">${x.fi}</text></g>`).join('');
+    g.classList.remove('in'); void g.getBBox(); g.classList.add('in');
+    fbShow(Math.max(0, (b.pos || 1) - 1), (b.pos || 1) + 4);
+  }
+}
+// Griffbrett nur verschieben, wenn die nötigen Bünde nicht mehr zu sehen sind
+function fbShow(f0, f1) {
+  const wrap = document.querySelector('.fbwrap'); if (!wrap || wrap.scrollWidth <= wrap.clientWidth + 4) return;
+  const k = wrap.scrollWidth / FB.W, a = (f0 <= 0 ? 0 : fx(f0 - 1)) * k, b = fx(Math.min(FB.frets, f1)) * k;
+  const l = wrap.scrollLeft, r = l + wrap.clientWidth;
+  if (a >= l + 8 && b <= r - 8) return;
+  const target = Math.max(0, Math.min(wrap.scrollWidth - wrap.clientWidth, a - (wrap.clientWidth - (b - a)) * 0.35));
+  wrap.scrollTo({ left: target, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+}
+function partAt(t) { return (S.parts || []).find(p => t >= p.t - 0.05 && t < p.end + 0.05) || null; }
 function loadResult({ notes, duration, tuning, title }) {
   window.__riff = S;
   notes.sort((a, b) => a.t - b.t);
@@ -224,7 +313,9 @@ function loadResult({ notes, duration, tuning, title }) {
   S.clusters = M.annotateTechniques(M.assignFingers(M.assignTab(M.clusterNotes(notes), open)));
   S.clusters.forEach(c => c.notes.forEach(n => { n.bend = n.bend || 0; }));
   S.chords = M.detectChords(notes, duration);
+  S.chords = mergeShortChords(S.chords);
   S.chords.forEach(ch => { ch.strings = M.stringsIn(S.clusters, ch.t, ch.end); });
+  S.blocks = buildBlocks(S.clusters);
   markPlucks(S.clusters);
   S.clusters.forEach(c => { c.strum = c.pluck ? null : M.strumInfo(c); c.notes.forEach(n => { if (n.f === 0) n.bend = 0; }); });
   $('nowTitle').textContent = S.title;
@@ -264,7 +355,7 @@ function drawFretboard() {
     s += `<path class="str" id="str${i}" d="M${FB.nut - 2} ${sy(i)} H${FB.W}" fill="none" stroke="#d8c39a" stroke-width="${3.2 - i * 0.45}"/>`;
     s += `<text x="11" y="${sy(i) + 5}" fill="#efe4d0" font-size="14" font-weight="600" text-anchor="middle" font-family="Barlow">${esc(labs[i])}</text>`;
   }
-  s += `<g id="fbGrip" class="grip"></g><g id="fbNext"></g><g id="fbDots"></g><g id="fbTech"></g><g id="fbStrum"></g>`;
+  s += `<g id="fbBlock" class="fbblock"></g><g id="fbGrip" class="grip"></g><g id="fbNext"></g><g id="fbDots"></g><g id="fbTech"></g><g id="fbStrum"></g>`;
   $('fb').innerHTML = s;
 }
 const SCOL = ['#c58bff', '#6fb1ff', '#5fd3b0', '#ffd36b', '#ffa24c', '#ff6a4a'];
@@ -283,13 +374,6 @@ function drawDots(c, next) {
   const nx = next ? next.notes.filter(n => n.s >= 0).map(n =>
     `<circle cx="${dotX(n.f)}" cy="${sy(n.s)}" r="12" fill="none" stroke="#efe4d0" stroke-width="2" stroke-dasharray="4 3" opacity=".7"/>`).join('') : '';
   $('fbDots').innerHTML = dots; if (!S.chords.length) $('fbNext').innerHTML = nx;
-  // auf kleinen Bildschirmen das Griffbrett zu den Tönen mitscrollen
-  const wrap = document.querySelector('.fbwrap'), fs = c?.notes.filter(n => n.s >= 0) || [];
-  if (fs.length && wrap.scrollWidth > wrap.clientWidth + 4) {
-    const mx = fs.reduce((a, n) => a + dotX(n.f), 0) / fs.length / FB.W * wrap.scrollWidth;
-    const target = mx - wrap.clientWidth / 2;
-    if (Math.abs(target - wrap.scrollLeft) > wrap.clientWidth * 0.3) wrap.scrollTo({ left: target, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
-  }
 }
 
 // ---------- Akkorde ----------
@@ -631,7 +715,7 @@ function drawBody() {
 }
 function renderStrike(st) {
   const box = $('strike'); if (!box) return;
-  if (!st) { box.hidden = true; strikeKey = ''; return; }
+  if (!st) { if (!S.clusters.length) { box.hidden = true; } else { for (let s = 0; s < 6; s++) $('bs' + s)?.classList.add('off'); } strikeKey = ''; return; }
   if (!bodyDrawn) drawBody();
   box.hidden = false;
   const key = st.strings.join() + st.dir;
@@ -835,8 +919,10 @@ function updateGrips(t, chi) {
   box.hidden = false;
   // Akkord-Modus, wenn gerade mehrere Töne zusammen klingen und ein Akkord erkannt ist; sonst Riff/Solo-Modus
   let ci = findCluster(t); if (ci >= 0 && t - S.clusters[ci].end > 1.2) ci = -1;
-  const ccur = S.clusters[ci], chordMode = chi >= 0 && ccur && ccur.notes.filter(n => n.s >= 0).length >= 3;
-  let cur, nxt, sa, sb, nameA, nameB, dt, span, key;
+  const ccur = S.clusters[ci], part = partAt(t);
+  // Anzeige-Art hängt am Song-Teil, nicht am einzelnen Ton (sonst springt sie hin und her)
+  const chordMode = chi >= 0 && (part ? part.type === 'chord' : !!ccur && ccur.notes.filter(n => n.s >= 0).length >= 3);
+  let cur, nxt, sa, sb, nameA, nameB, dt, span, key, blk = null, nblk = null;
   if (L.on && L.cur && L.mode !== 'notes') {
     const nx = L.list[L.i + 1];
     sa = L.cur.shape; sb = nx ? nx.shape : null; nameA = L.cur.label; nameB = nx ? nx.label : 'Fertig';
@@ -848,7 +934,7 @@ function updateGrips(t, chi) {
     for (const el of document.querySelectorAll('.gcard')) { el.classList.remove('swap'); void el.offsetWidth; el.classList.add('swap'); }
     const hints = moveHints(sa, sb);
     $('gMove').innerHTML = hints.map(h => `<li class="${h.c}">${esc(h.t)}</li>`).join('') || '<li>Gleicher Griff: loslassen und neu greifen</li>';
-    drawGrip(sa); drawPreview(null, false);
+    drawGrip(sa); drawPreview(null, false); drawBlock(null);
     return;
   }
   if (chordMode) {
@@ -857,30 +943,57 @@ function updateGrips(t, chi) {
     dt = nxt ? Math.max(0, nxt.t - t) : 0; span = nxt ? Math.max(0.5, nxt.t - cur.t) : 1;
     key = 'c' + chi;
   } else {
-    const ni = ci >= 0 ? ci + 1 : S.clusters.findIndex(c => c.t > t);
-    cur = ccur || null; nxt = ni >= 0 ? S.clusters[ni] || null : null;
-    sa = M.clusterShape(cur); sb = M.clusterShape(nxt);
-    const nm = c => c ? c.notes.filter(n => n.s >= 0).map(n => M.noteName(n.p)).join(' ') : '–';
-    nameA = nm(cur); nameB = nxt ? nm(nxt) : 'Ende';
-    dt = nxt ? Math.max(0, nxt.t - t) : 0; span = nxt ? Math.max(0.2, nxt.t - (cur ? cur.t : t)) : 1;
-    key = 'n' + ci + '|' + ni;
+    // Riff/Solo: das ganze Griffmuster der aktuellen Lage zeigen, der gespielte Ton leuchtet darin
+    const bs = S.blocks || [];
+    let bi = ccur && ccur.block >= 0 ? ccur.block : bs.findIndex(b => t >= b.t - 0.05 && t <= b.end + 0.3);
+    if (bi < 0) bi = bs.findIndex(b => b.t > t);
+    // sehr kurze Ausreißer-Muster (1–2 Töne, unter 0,6 s) wechseln die Karte nicht
+    const shortB = b => b && b.cells.length <= 2 && b.end - b.t < 0.6;
+    while (bi > 0 && shortB(bs[bi])) bi--;
+    let nj = bi + 1; while (nj < bs.length && shortB(bs[nj])) nj++;
+    blk = bs[bi] || null; nblk = bi >= 0 ? bs[nj] || null : null;
+    cur = blk; nxt = nblk;
+    nameA = blk ? (blk.pos <= 1 ? 'Lage 1' : `Lage ${blk.pos}`) : '–';
+    nameB = nblk ? (nblk.pos <= 1 ? 'Lage 1' : `Lage ${nblk.pos}`) : 'Ende';
+    dt = nblk ? Math.max(0, nblk.t - t) : 0; span = nblk && blk ? Math.max(0.3, nblk.t - blk.t) : 1;
+    key = 'b' + bi;
   }
   $('gIn').textContent = nxt ? `in ${dt.toFixed(1).replace('.', ',')} s` : '';
   $('gCount').style.width = nxt ? Math.min(100, (1 - dt / span) * 100) + '%' : '0%';
   $('gnextCard').classList.toggle('soon', !!nxt && chordMode && dt < 1.2);
   drawPreview(sb, playing && !!nxt && chordMode && dt < 1.2);
+  if (!chordMode && blk) blockHi('gNowDia', ccur);
   if (key === gripKey) return;
   gripKey = key;
   $('gNowName').textContent = nameA;
-  $('gNowDia').innerHTML = sa ? diagram(sa) : '';
   $('gNextName').textContent = nameB;
-  $('gNextDia').innerHTML = sb ? diagram(sb) : '';
-  $('gNowSub').textContent = chordMode ? strikeText(sa, ccur?.strum?.dir) : noteLine(sa, cur);
-  $('gNextSub').textContent = chordMode ? (nxt ? strikeText(sb) : '') : noteLine(sb, nxt);
-  if (chordMode || !playing) for (const el of document.querySelectorAll('.gcard')) { el.classList.remove('swap'); void el.offsetWidth; el.classList.add('swap'); }
-  const hints = moveHints(sa, sb);
-  $('gMove').innerHTML = hints.length ? hints.map(h => `<li class="${h.c}">${esc(h.t)}</li>`).join('') : '<li>Kein Wechsel</li>';
-  drawGrip(sa);
+  if (chordMode) {
+    $('gNowDia').innerHTML = sa ? diagram(sa) : '';
+    $('gNextDia').innerHTML = sb ? diagram(sb) : '';
+    $('gNowSub').textContent = strikeText(sa, ccur?.strum?.dir);
+    $('gNextSub').textContent = nxt ? strikeText(sb) : '';
+    const hints = moveHints(sa, sb);
+    $('gMove').innerHTML = hints.length ? hints.map(h => `<li class="${h.c}">${esc(h.t)}</li>`).join('') : '<li>Kein Wechsel</li>';
+    drawBlock(null); drawGrip(sa);
+    if (sa) { const fr = sa.frets.filter(f => f > 0); if (fr.length) fbShow(Math.min(...fr) - 1, Math.max(...fr)); }
+  } else {
+    $('gNowDia').innerHTML = blk ? blockDiagram(blk) : '';
+    $('gNextDia').innerHTML = nblk ? blockDiagram(nblk) : '';
+    const sub = b => b ? `${b.pos <= 1 ? 'Erste Lage' : `Zeigefinger an Bund ${b.pos}`} · ${b.cells.length} ${b.cells.length === 1 ? 'Ton' : 'Töne'} im Muster` : '';
+    $('gNowSub').textContent = sub(blk) + (blk ? '\nGriff halten und die Töne runterspielen' : '');
+    $('gNextSub').textContent = sub(nblk);
+    const mv = [];
+    if (blk && nblk) {
+      if (nblk.pos === blk.pos) mv.push({ c: 'stay', t: 'Hand bleibt in derselben Lage' });
+      else mv.push({ c: 'move', t: `Hand rutscht von Bund ${blk.pos} nach Bund ${nblk.pos} (${nblk.pos > blk.pos ? 'Richtung Korpus' : 'Richtung Kopf'})` });
+    }
+    const techs = blk ? [...new Set(S.clusters.slice(blk.i0, blk.i1 + 1).flatMap(c => c.notes.map(n => n.bend ? 'Bending' : n.vib ? 'Vibrato' : n.tech === 'h' ? 'Hammer-on' : n.tech === 'p' ? 'Pull-off' : n.tech ? 'Slide' : '')).filter(Boolean))] : [];
+    if (techs.length) mv.push({ c: 'new', t: 'Achte auf: ' + techs.join(', ') });
+    $('gMove').innerHTML = mv.length ? mv.map(h => `<li class="${h.c}">${esc(h.t)}</li>`).join('') : '<li>Kein Wechsel</li>';
+    drawGrip(null); drawBlock(blk);
+    blockHi('gNowDia', ccur);
+  }
+  for (const el of document.querySelectorAll('.gcard')) { el.classList.remove('swap'); void el.offsetWidth; el.classList.add('swap'); }
 }
 
 // ---------- Tipps & Tricks als Gedankenblase ----------

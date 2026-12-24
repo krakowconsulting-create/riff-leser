@@ -419,6 +419,22 @@ main.wrap{padding-top:8px}
 @media (max-width:620px){.head{display:grid;grid-template-columns:1fr}.load{display:grid;grid-template-columns:1.3fr 1fr 1fr;width:100%}.load>*{justify-content:center;padding:0 8px!important}.load>[hidden]{display:none!important}}
 .status.on:not(.busy) .bar,.status.on:not(.busy) .eq{display:none}
 .status.on:not(.busy){margin-top:6px;font-size:14px;color:#a8977f}
+
+/* Ruhige Griff-Anzeige: feste Höhen, kein Springen */
+.gcard{min-height:216px}
+.gsub{min-height:2.8em;max-height:2.8em;overflow:hidden}
+.gmove ul{height:4.4em;overflow:hidden}
+.gdia .bc{transition:transform .15s}
+.gdia .bc.hi circle{opacity:1!important;fill:#ffd36b;stroke:#fff;stroke-width:2}
+.gdia .bc.hi text{fill:#2b1b13}
+.fb .fbblock{opacity:1}
+.fb .fbblock.in{animation:blkin .45s ease-out}
+@keyframes blkin{from{opacity:0}to{opacity:1}}
+@media (max-width:700px){.gcard{min-height:200px}}
+body.focus .gcard{min-height:0}
+@media (prefers-reduced-motion:reduce){.fb .fbblock.in{animation:none}}
+.now .notes,.now .title,#nowNotes,#nowTitle{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.now{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:end;gap:2px 16px}.now .title{grid-column:1/-1;margin-left:0;text-align:left;font-size:14px;min-height:1.4em}.now .notes{min-height:1.5em}
 </style>
 </head>
 <body>
